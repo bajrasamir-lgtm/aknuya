@@ -155,6 +155,9 @@ function DemoBoard(){
  const [project,P]=useState("Alle Projekte"),[selected,B]=useState("IG-001"),[taskStates,S]=useState<Record<string,number>>({"IG-001":1,"IG-002":1,"IF-001":1,"IF-002":1,"CRM-001":1,"CRM-002":1,"ZK-001":1}),[taskNotes,N]=useState<Record<string,{role:"owner"|"it";txt:string;at:string}[]>>({}),[memo,M]=useState(""),[demoChecks,I]=useState<Record<string,string>>({}),[zoom,Z]=useState(false);
  const [doneOnly,DO]=useState(false);
  const [pipelinePage,setPipelinePage]=useState(0);
+ const dragCard=useRef<{id:string;stage:number}|null>(null);
+ const [dropOn,setDropOn]=useState<{id:string;after:boolean}|null>(null);
+ function finishDrag(){dragCard.current=null;setDropOn(null)}
  const [localPriorities,setLocalPriorities]=useState<Record<string,Priority>>({});
  const [manualOrder,setManualOrder]=useState<Record<string,string[]>>({});
  const [orderReady,setOrderReady]=useState(false);
@@ -189,8 +192,22 @@ function DemoBoard(){
      return {...prev,[stage]:full};
    });
  }
+ function reorderCard(stage:number,source:string,target:string,after:boolean){
+   if(source===target)return;
+   setManualOrder(prev=>{
+     const full=laneOrder(stage,prev);
+     const visibleIds=new Set(visible.map(t=>t.id));
+     const ordered=full.filter(id=>visibleIds.has(id));
+     if(!ordered.includes(source)||!ordered.includes(target))return prev;
+     const next=ordered.filter(id=>id!==source);
+     next.splice(next.indexOf(target)+(after?1:0),0,source);
+     if(next.every((id,index)=>id===ordered[index]))return prev;
+     let index=0;
+     return {...prev,[stage]:full.map(id=>visibleIds.has(id)?next[index++]:id)};
+   });
+ }
  const lanes=demoStages.slice(0,4).map((_,stage)=>laneOrder(stage).flatMap(id=>{const t=visible.find(t=>t.id===id);return t?[t]:[]}));
- const pageSize=5;
+ const pageSize=4;
  const pipelineIds=Array.from({length:Math.max(...lanes.map(lane=>lane.length))},(_,row)=>lanes.flatMap(lane=>lane[row]?[lane[row].id]:[])).flat();
  const totalPipeline=pipelineIds.length;
  const lastPipelinePage=Math.max(0,Math.ceil(totalPipeline/pageSize)-1);
@@ -205,6 +222,7 @@ function DemoBoard(){
  <style>{`
  ${priorityCss}
  .demo .pipeline-more{display:flex;align-items:center;justify-content:center;gap:10px;margin:0 0 14px;font-size:14px}.demo .pipeline-more button{font-size:14px;font-weight:700;color:#12569b;padding:6px 14px}
+ .demo .stage-card[draggable="true"],.demo .stage-card[draggable="true"] *{cursor:grab;user-select:none}.demo .stage-card[draggable="true"]:active{cursor:grabbing}.demo .drag-grip{margin-right:6px;color:#526d8d;font-weight:800}.demo .stage-item[data-drop="before"]{box-shadow:0 -3px 0 #1763bf}.demo .stage-item[data-drop="after"]{box-shadow:0 3px 0 #1763bf}
  .demo .stage-item{display:grid;grid-template-columns:minmax(0,1fr) 34px;gap:4px;margin-bottom:6px;align-items:stretch}.demo .stage-item .stage-card{margin:0;overflow-wrap:anywhere}.demo .card-move{display:grid;gap:3px;align-content:center}.demo .card-move button{padding:0;min-height:32px;min-width:32px;text-align:center;font:700 17px system-ui}.demo .card-move button:disabled{opacity:.34;cursor:default}.demo .gold-ref{background:linear-gradient(145deg,#fff9e8,#f3e1ac);padding:clamp(28px,5vw,54px) 16px;text-align:center;border-color:#d5c38f;color:#1a3652}.demo .gold-ref svg{display:block;margin:0 auto 12px}.demo .gold-ref b{font-size:clamp(20px,3vw,30px)}
  .demo .portal-heading{flex-wrap:wrap}.demo .show-intake{margin-left:auto;font-size:14px;font-weight:700;background:#0c65a4;color:#fff;border-color:#0c65a4}
  .demo .intake-form{max-width:720px;margin:0 0 16px;padding:16px;background:#fff;border:1px solid #c4d4e9;border-radius:9px}
@@ -216,7 +234,11 @@ function DemoBoard(){
   <header className="portal-heading"><span className="portal-mark" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m4-11h4m-4 5h4"/></svg></span><h1 className="portal-title">IT-Projektportal</h1><small>Ohne Anmeldung · Änderungen nur auf diesem Gerät</small><button className="show-intake" aria-expanded={showIntake} onClick={()=>setShowIntake(v=>!v)}>IT-Meldung einreichen</button></header>
  {showIntake&&<IntakeForm preview projects={demoProjects.slice(1).map(name=>({code:name,name}))}/>}
  <div className="demolayout"><nav className="demonav" aria-label="Projekte"><p className="navigation-label">Projekte</p>{demoProjects.map(p=><button key={p} aria-current={p===project} onClick={()=>{P(p);M("");setPipelinePage(0)}}>{p}<strong>{count(p)}</strong></button>)}</nav>
-  <section><div className="listbar"><button aria-pressed={!doneOnly} onClick={()=>{DO(false);M("")}}>Pipeline</button><button aria-pressed={doneOnly} onClick={()=>{DO(true);M("")}}>Erledigt · {visible.filter(t=>(taskStates[t.id]||0)===4).length}</button></div>{doneOnly?<section className="democard done-list" aria-label="Erledigte Aufgaben">{shown.length?shown.map(t=><button key={t.id} onClick={()=>{B(t.id);M("")}}><small>{t.project} · {t.id}</small>{t.title}</button>):<p>Keine erledigten Aufgaben in dieser Auswahl.</p>}</section>:<><div className="demolanes" id="akunya-pipeline-karten">{demoStages.slice(0,4).map((x,i)=><section className="demolane" key={x} data-stage={i}><div className="lane-head"><h3>{x}</h3><span>{lanes[i].length}</span></div>{lanes[i].map((t,index)=>pageIds.has(t.id)?<div className="stage-item" key={t.id}><button className="stage-card" aria-current={card?.id===t.id} onClick={()=>{B(t.id);M("")}}><small>{t.id}</small>{t.title}<br/><PriorityBadge value={demoPriority(t.id)}/></button><div className="card-move"><button type="button" aria-label={t.id+" nach oben"} title="Nach oben" disabled={index===0} onClick={()=>shift(i,t.id,-1)}>↑</button><button type="button" aria-label={t.id+" nach unten"} title="Nach unten" disabled={index===lanes[i].length-1} onClick={()=>shift(i,t.id,1)} >↓</button></div></div>:null)}</section>)}</div>{totalPipeline>pageSize&&<nav className="pipeline-more" aria-label="Aufgabenseiten">{activePipelinePage>0&&<button type="button" aria-controls="akunya-pipeline-karten" onClick={()=>setPipelinePage(activePipelinePage-1)}>Zurück</button>}<span aria-live="polite">{pageStart+1}–{Math.min(pageStart+pageSize,totalPipeline)} von {totalPipeline}</span>{activePipelinePage<lastPipelinePage&&<button type="button" aria-controls="akunya-pipeline-karten" onClick={()=>setPipelinePage(activePipelinePage+1)}>Weiterlesen</button>}</nav>}</>}
+  <section><div className="listbar"><button aria-pressed={!doneOnly} onClick={()=>{DO(false);M("")}}>Pipeline</button><button aria-pressed={doneOnly} onClick={()=>{DO(true);M("")}}>Erledigt · {visible.filter(t=>(taskStates[t.id]||0)===4).length}</button></div>{doneOnly?<section className="democard done-list" aria-label="Erledigte Aufgaben">{shown.length?shown.map(t=><button key={t.id} onClick={()=>{B(t.id);M("")}}><small>{t.project} · {t.id}</small>{t.title}</button>):<p>Keine erledigten Aufgaben in dieser Auswahl.</p>}</section>:<><div className="demolanes" id="akunya-pipeline-karten">{demoStages.slice(0,4).map((x,i)=><section className="demolane" key={x} data-stage={i}><div className="lane-head"><h3>{x}</h3><span>{lanes[i].length}</span></div>{lanes[i].map((t,index)=>pageIds.has(t.id)?<div className="stage-item" key={t.id} data-task-id={t.id} data-drop={dropOn?.id===t.id?(dropOn.after?"after":"before"):undefined}
+ onDragOver={e=>{const from=dragCard.current;if(!from||from.stage!==i||from.id===t.id)return;e.preventDefault();e.dataTransfer.dropEffect="move";const rect=e.currentTarget.getBoundingClientRect();const after=e.clientY>=rect.top+rect.height/2;setDropOn(prev=>prev?.id===t.id&&prev.after===after?prev:{id:t.id,after});}}
+ onDragLeave={e=>{if(e.relatedTarget instanceof Node&&e.currentTarget.contains(e.relatedTarget))return;setDropOn(prev=>prev?.id===t.id?null:prev);}}
+ onDrop={e=>{const from=dragCard.current;if(!from||from.stage!==i)return;e.preventDefault();const rect=e.currentTarget.getBoundingClientRect();reorderCard(i,from.id,t.id,e.clientY>=rect.top+rect.height/2);finishDrag();}}>
+ <button className="stage-card" draggable title="Mit der Maus verschieben oder öffnen" onDragStart={e=>{dragCard.current={id:t.id,stage:i};e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",t.id);}} onDragEnd={finishDrag} aria-current={card?.id===t.id} onClick={()=>{B(t.id);M("")}}><small><span className="drag-grip" aria-hidden="true">⠿</span>{t.id}</small>{t.title}<br/><PriorityBadge value={demoPriority(t.id)}/></button><div className="card-move"><button type="button" aria-label={t.id+" nach oben"} title="Nach oben" disabled={index===0} onClick={()=>shift(i,t.id,-1)}>↑</button><button type="button" aria-label={t.id+" nach unten"} title="Nach unten" disabled={index===lanes[i].length-1} onClick={()=>shift(i,t.id,1)} >↓</button></div></div>:null)}</section>)}</div>{totalPipeline>pageSize&&<nav className="pipeline-more" aria-label="Aufgabenseiten">{activePipelinePage>0&&<button type="button" aria-controls="akunya-pipeline-karten" onClick={()=>setPipelinePage(activePipelinePage-1)}>Zurück</button>}<span aria-live="polite">{pageStart+1}–{Math.min(pageStart+pageSize,totalPipeline)} von {totalPipeline}</span>{activePipelinePage<lastPipelinePage&&<button type="button" aria-controls="akunya-pipeline-karten" onClick={()=>setPipelinePage(activePipelinePage+1)}>Weiterlesen</button>}</nav>}</>}
  {!card?(doneOnly?null:<article className="democard">{doneOnly?"":"Für dieses Projekt gibt es noch keine offene Karte."}</article>):<article className="democard dossier">
 <header className="dossier-head"><div><p className="dossier-id">{card.id} · {card.project}</p><h2>{card.id==="IG-001"?"Transaktionsübersicht: Alle Jahre":card.title}</h2></div><div className="task-head-actions"><div className="priority-demo"><PrioritySelect value={demoPriority(card.id)} onChange={p=>setDemoPriority(card.id,p)}/><small>Nur in diesem Browser</small></div><span className={"statepill "+(status?"go":"draft")}>{demoStages[status]}</span>{status===0&&<button className="quiet-release" onClick={()=>S({...taskStates,[card.id]:1})}>Lokal freigeben</button>}</div></header>
 <div className="dossier-grid"><section className="dossier-visual">
