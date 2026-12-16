@@ -149,14 +149,29 @@ export default function Entry(){
  useEffect(()=>{J(new URLSearchParams(location.search).get("team")==="1"||new URLSearchParams(location.hash.slice(1)).has("access_token"))},[]);
  return enabled?<PrivateBoard/>:<DemoBoard/>;
 }
-const cardThemes:Record<string,{short:string;bright:string;deep:string;tint:string}>={
- "Inspire Gold":{short:"Inspire Gold",bright:"#ffe791",deep:"#f4bf33",tint:"#fff8de"},
- "Inspire Flex":{short:"Inspire Flex",bright:"#007eb6",deep:"#164b9b",tint:"#e8f5ff"},
- "HCO · Halal Community":{short:"HCO",bright:"#218365",deep:"#13614b",tint:"#e6f7ef"},
- "CRM":{short:"CRM",bright:"#7d57b9",deep:"#53378d",tint:"#f3ebff"},
- "ZK-Check":{short:"ZK-Check",bright:"#149ea4",deep:"#087582",tint:"#e6f9f8"},
- "Pocket Muslim":{short:"Pocket Muslim",bright:"#298c8b",deep:"#165e69",tint:"#e4f7f6"}
+const akunyaPalette={
+ sunflower:["#FFB923","#FFD54A","#FFF1A8"],
+ mandarin:["#F97833","#FF9B42","#FFD2A3"],
+ coral:["#F25657","#FF746C","#FFC0AE"],
+ raspberry:["#D95089","#F275A8","#FFC4DA"],
+ lilac:["#9472DB","#BEA4F5","#E6D8FF"],
+ sky:["#38A4ED","#71C8FF","#C8EFFF"],
+ teal:["#13AFA8","#35D6C4","#B2F4E6"],
+ lime:["#8BBF35","#B8DC58","#EAF5B1"],
+ brandBlue:["#102B50","#27669C","#C8EFFF"]
+} as const;
+const cardThemes:Record<string,{short:string;colors:readonly [string,string,string]}>={
+ "Inspire Gold":{short:"Inspire Gold",colors:akunyaPalette.sunflower},
+ "Inspire Flex":{short:"Inspire Flex",colors:akunyaPalette.sky},
+ "HCO · Halal Community":{short:"HCO",colors:akunyaPalette.lime},
+ "CRM":{short:"CRM",colors:akunyaPalette.lilac},
+ "ZK-Check":{short:"ZK-Check",colors:akunyaPalette.teal},
+ "Pocket Muslim":{short:"Pocket Muslim",colors:akunyaPalette.raspberry}
 };
+function themeVars(project:string):React.CSSProperties{
+ const [start,mid,end]=cardThemes[project]?.colors??akunyaPalette.sky;
+ return {"--theme-start":start,"--theme-mid":mid,"--theme-end":end} as React.CSSProperties;
+}
 const cardMotifs:Record<string,React.ReactNode>={
  "IG-001":<><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></>,
  "IG-002":<><path d="M4 10l2-4h12l2 4m-17 2 2-2h14l2 2v5H3zm2 5v2m14-2v2M7 14h1m8 0h1"/></>,
@@ -263,39 +278,19 @@ function DemoBoard(){
  .demo .pipeline-more button:hover{background:#d8ecff}
  @media(max-width:650px){.demo .demolanes{gap:7px}.demo .demolane{padding:6px}.demo .card-move{top:3px;right:3px}}
 
- .demo .stage-item .stage-card{display:grid;grid-template-columns:33px minmax(0,1fr);align-items:start;gap:8px;padding:9px 8px;background:linear-gradient(105deg,var(--card-tint,#f5faff) 0%,#fff 55%)}
- .demo .stage-item .stage-card[aria-current=true]{background:linear-gradient(105deg,var(--card-tint,#e7f4ff),#f7fcff 74%)}
- .demo .tile-icon{display:inline-grid;place-items:center;width:33px;height:33px;border-radius:8px;background:linear-gradient(140deg,var(--tile-bright,#007ac8),var(--tile-deep,#164c91));color:#fff;box-shadow:0 2px 5px #17384c22}
+ .demo .stage-item .stage-card{display:grid;grid-template-columns:33px minmax(0,1fr);align-items:start;gap:8px;padding:9px 8px;background:linear-gradient(105deg,color-mix(in srgb,var(--theme-end,#c8efff) 30%,white) 0%,#fff 55%)}
+ .demo .stage-item .stage-card[aria-current=true]{background:linear-gradient(105deg,color-mix(in srgb,var(--theme-end,#c8efff) 56%,white),#f7fcff 74%)}
+ .demo .tile-icon{display:inline-grid;place-items:center;width:33px;height:33px;border-radius:8px;background:linear-gradient(140deg,var(--theme-start,#38a4ed),var(--theme-mid,#71c8ff),var(--theme-end,#c8efff));color:#132e51;box-shadow:0 2px 5px #17384c22}
  .demo .tile-icon svg{width:20px;height:20px}
- .demo .themed-detail{background:linear-gradient(115deg,var(--detail-deep,#164c91),color-mix(in srgb,var(--detail-bright,#007ac8) 67%,#122649));color:#fff;border-bottom:0}
- .demo .themed-detail h2,.demo .themed-detail .dossier-id{color:#fff}
- .demo .themed-detail .priority-demo{background:#ffffff14;border-color:#ffffff4d}
- .demo .themed-detail .priority-demo label,.demo .themed-detail .priority-demo small{color:#fff}
- .demo .themed-detail .priority-demo select{color:#163354;background:#fff}
- .demo .stage-item[data-theme="gold"] .tile-icon{color:#162e51}
- .demo .themed-detail[data-theme="gold"]{background:linear-gradient(115deg,var(--detail-bright,#ffe791),var(--detail-deep,#f4bf33));color:#142e51}
- .demo .themed-detail[data-theme="gold"] h2,.demo .themed-detail[data-theme="gold"] .dossier-id,.demo .themed-detail[data-theme="gold"] .priority-demo label,.demo .themed-detail[data-theme="gold"] .priority-demo small{color:#142e51}
- .demo .themed-detail[data-theme="gold"] .priority-demo{background:#ffffff55;border-color:#ffffff85}
- 
- .demo .tile-info{display:block;min-width:0}
- .demo .stage-item .stage-card small{min-height:18px;gap:4px;color:#405a79;line-height:1.2;font-size:10px}
- .demo .tile-id{display:block;font-size:10px;font-weight:600;color:#5c7289;margin-top:3px}
- .demo .tile-title{display:block;font-size:13px;line-height:1.3;color:#132d4d}
- .demo .themed-detail .task-head-actions{gap:8px;align-items:center}
- .demo .themed-detail .priority-demo,.demo .themed-detail[data-theme="gold"] .priority-demo{background:none;border:0;padding:0;display:block}
- .demo .themed-detail .priority-control{gap:8px;flex-wrap:nowrap;white-space:nowrap;font-size:12px;font-weight:650}
- .demo .themed-detail .priority-control select,.demo .themed-detail .statepill,.demo .themed-detail .quiet-release{box-sizing:border-box;height:34px;min-height:34px;border:1px solid transparent;border-radius:8px;font-size:12px;font-weight:700;line-height:1;box-shadow:none}
- .demo .themed-detail .priority-control select{background-color:#fff;color:#173454;padding:0 8px 0 10px}
- .demo .themed-detail .statepill{display:inline-flex;align-items:center;gap:6px;padding:0 10px;background:#f0f5fc;color:#385372}
- .demo .themed-detail .statepill.go{background:#e8f8ef;color:#176047}
- .demo .themed-detail .statepill::before{content:"";width:6px;height:6px;flex:none;border-radius:50%;background:currentColor}
- .demo .themed-detail .priority-control select:focus-visible,.demo .themed-detail button:focus-visible{outline:2px solid #00a8ff;outline-offset:2px}
+ .demo .themed-detail{background:linear-gradient(110deg,var(--theme-start,#38a4ed),var(--theme-mid,#71c8ff),var(--theme-end,#c8efff));color:#142841;border-bottom:0}
+ .demo .themed-detail h2,.demo .themed-detail .dossier-id{color:#142841}
+ .demo .portal-heading .portal-mark{background:linear-gradient(135deg,${akunyaPalette.brandBlue[0]},${akunyaPalette.brandBlue[1]},${akunyaPalette.brandBlue[2]});color:#fff}
 
  .demo .themed-detail{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:20px;row-gap:12px;padding:18px 22px}
  .demo .themed-detail h2{font-size:clamp(1.15rem,2.1vw,1.62rem);line-height:1.2;margin:4px 0 0;font-weight:720;overflow-wrap:anywhere}
  .demo .themed-detail .dossier-id{font-size:12px;line-height:1.3;letter-spacing:.02em}
  .demo .themed-detail .task-head-actions{gap:6px}
- .demo .themed-detail .priority-inline,.demo .themed-detail[data-theme="gold"] .priority-inline,.demo .themed-detail .statepill,.demo .themed-detail .quiet-release{display:inline-flex;align-items:center;box-sizing:border-box;height:30px;min-height:30px;border-radius:7px;border:1px solid #ffffff8c;background:#fffffff0;color:#173454;font-size:12px;font-weight:650;padding:0 9px;margin:0;gap:6px}
+ .demo .themed-detail .priority-inline,.demo .themed-detail .statepill,.demo .themed-detail .quiet-release{display:inline-flex;align-items:center;box-sizing:border-box;height:30px;min-height:30px;border-radius:7px;border:1px solid #ffffff8c;background:#fffffff0;color:#173454;font-size:12px;font-weight:650;padding:0 9px;margin:0;gap:6px}
  .demo .themed-detail .priority-inline{position:relative;gap:8px;cursor:pointer}
  .demo .themed-detail .priority-inline span{color:#4c617a;font-size:11px;font-weight:560}
  .demo .themed-detail .priority-inline::after{content:"";border:solid #385372;border-width:0 1.5px 1.5px 0;padding:2.5px;position:absolute;right:10px;top:10px;transform:rotate(45deg);pointer-events:none}
@@ -319,13 +314,13 @@ function DemoBoard(){
   <header className="portal-heading"><span className="portal-mark" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m4-11h4m-4 5h4"/></svg></span><h1 className="portal-title">IT-Projektportal</h1><small>Ohne Anmeldung · Änderungen nur auf diesem Gerät</small><button className="show-intake" aria-expanded={showIntake} onClick={()=>setShowIntake(v=>!v)}>IT-Meldung einreichen</button></header>
  {showIntake&&<IntakeForm preview projects={demoProjects.slice(1).map(name=>({code:name,name}))}/>}
  <div className="demolayout"><nav className="demonav" aria-label="Projekte"><p className="navigation-label">Projekte</p>{demoProjects.map(p=><button key={p} aria-current={p===project} onClick={()=>{P(p);M("");setPipelineExpanded(false)}}>{p}<strong>{count(p)}</strong></button>)}</nav>
-  <section><div className="listbar"><button aria-pressed={!doneOnly} onClick={()=>{DO(false);M("")}}>Pipeline</button><button aria-pressed={doneOnly} onClick={()=>{DO(true);M("")}}>Erledigt · {visible.filter(t=>(taskStates[t.id]||0)===4).length}</button></div>{doneOnly?<section className="democard done-list" aria-label="Erledigte Aufgaben">{shown.length?shown.map(t=><button key={t.id} onClick={()=>{B(t.id);M("")}}><small>{t.project} · {t.id}</small>{t.title}</button>):<p>Keine erledigten Aufgaben in dieser Auswahl.</p>}</section>:<><div className="demolanes" id="akunya-pipeline-karten">{demoStages.slice(0,4).map((x,i)=><section className="demolane" key={x} data-stage={i}><div className="lane-head"><h3>{x}</h3><span>{lanes[i].length}</span></div>{lanes[i].map((t,index)=>pageIds.has(t.id)?<div className="stage-item" key={t.id} data-task-id={t.id} data-theme={t.project==="Inspire Gold"?"gold":undefined} style={{"--tile-bright":cardThemes[t.project]?.bright,"--tile-deep":cardThemes[t.project]?.deep,"--card-tint":cardThemes[t.project]?.tint} as React.CSSProperties} data-drop={dropOn?.id===t.id?(dropOn.after?"after":"before"):undefined}
+  <section><div className="listbar"><button aria-pressed={!doneOnly} onClick={()=>{DO(false);M("")}}>Pipeline</button><button aria-pressed={doneOnly} onClick={()=>{DO(true);M("")}}>Erledigt · {visible.filter(t=>(taskStates[t.id]||0)===4).length}</button></div>{doneOnly?<section className="democard done-list" aria-label="Erledigte Aufgaben">{shown.length?shown.map(t=><button key={t.id} onClick={()=>{B(t.id);M("")}}><small>{t.project} · {t.id}</small>{t.title}</button>):<p>Keine erledigten Aufgaben in dieser Auswahl.</p>}</section>:<><div className="demolanes" id="akunya-pipeline-karten">{demoStages.slice(0,4).map((x,i)=><section className="demolane" key={x} data-stage={i}><div className="lane-head"><h3>{x}</h3><span>{lanes[i].length}</span></div>{lanes[i].map((t,index)=>pageIds.has(t.id)?<div className="stage-item" key={t.id} data-task-id={t.id} style={themeVars(t.project)} data-drop={dropOn?.id===t.id?(dropOn.after?"after":"before"):undefined}
  onDragOver={e=>{const from=dragCard.current;if(!from||from.stage!==i||from.id===t.id)return;e.preventDefault();e.dataTransfer.dropEffect="move";const rect=e.currentTarget.getBoundingClientRect();const after=e.clientY>=rect.top+rect.height/2;setDropOn(prev=>prev?.id===t.id&&prev.after===after?prev:{id:t.id,after});}}
  onDragLeave={e=>{if(e.relatedTarget instanceof Node&&e.currentTarget.contains(e.relatedTarget))return;setDropOn(prev=>prev?.id===t.id?null:prev);}}
  onDrop={e=>{const from=dragCard.current;if(!from||from.stage!==i)return;e.preventDefault();const rect=e.currentTarget.getBoundingClientRect();reorderCard(i,from.id,t.id,e.clientY>=rect.top+rect.height/2);finishDrag();}}>
  <button className="stage-card" draggable title="Mit der Maus verschieben oder öffnen" onDragStart={e=>{dragCard.current={id:t.id,stage:i};e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",t.id);}} onDragEnd={finishDrag} aria-current={card?.id===t.id} onClick={()=>{B(t.id);M("")}}><TaskTileIcon id={t.id}/><span className="tile-info"><small><span className="drag-grip" aria-hidden="true"><svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor"><circle cx="3" cy="3" r="1"/><circle cx="7" cy="3" r="1"/><circle cx="3" cy="7" r="1"/><circle cx="7" cy="7" r="1"/><circle cx="3" cy="11" r="1"/><circle cx="7" cy="11" r="1"/></svg></span>{cardThemes[t.project]?.short??t.project}</small><span className="tile-title">{t.title}</span><span className="tile-id">{t.id}</span>{demoPriority(t.id)!=="normal"&&<PriorityBadge value={demoPriority(t.id)}/>}</span></button><div className="card-move"><button type="button" aria-label={t.id+" nach oben"} title="Nach oben" disabled={index===0} onClick={()=>shift(i,t.id,-1)}>↑</button><button type="button" aria-label={t.id+" nach unten"} title="Nach unten" disabled={index===lanes[i].length-1} onClick={()=>shift(i,t.id,1)} >↓</button></div></div>:null)}</section>)}</div>{totalPipeline>pageSize&&<div className="pipeline-more"><span aria-live="polite">{pipelineExpanded?`Alle ${totalPipeline} Aufgaben`:`${pageSize} von ${totalPipeline} Aufgaben`}</span><button type="button" aria-controls="akunya-pipeline-karten" aria-expanded={pipelineExpanded} onClick={()=>setPipelineExpanded(value=>!value)}>{pipelineExpanded?"Weniger anzeigen":"Weiterlesen"}</button></div>}</>}
  {!card?(doneOnly?null:<article className="democard">{doneOnly?"":"Für dieses Projekt gibt es noch keine offene Karte."}</article>):<article className="democard dossier">
-<header className="dossier-head themed-detail" data-theme={card.project==="Inspire Gold"?"gold":undefined} style={{"--detail-bright":cardThemes[card.project]?.bright,"--detail-deep":cardThemes[card.project]?.deep} as React.CSSProperties}><div><p className="dossier-id">{card.id} · {card.project}</p><h2>{card.id==="IG-001"?"Transaktionsübersicht: Alle Jahre":card.title}</h2></div><div className="task-head-actions"><div className="priority-demo"><PrioritySelect compact value={demoPriority(card.id)} onChange={p=>setDemoPriority(card.id,p)}/></div><span className={"statepill "+(status?"go":"draft")}>{demoStages[status]}</span>{status===0&&<button className="quiet-release" onClick={()=>S({...taskStates,[card.id]:1})}>Lokal freigeben</button>}</div></header>
+<header className="dossier-head themed-detail" style={themeVars(card.project)}><div><p className="dossier-id">{card.id} · {card.project}</p><h2>{card.id==="IG-001"?"Transaktionsübersicht: Alle Jahre":card.title}</h2></div><div className="task-head-actions"><div className="priority-demo"><PrioritySelect compact value={demoPriority(card.id)} onChange={p=>setDemoPriority(card.id,p)}/></div><span className={"statepill "+(status?"go":"draft")}>{demoStages[status]}</span>{status===0&&<button className="quiet-release" onClick={()=>S({...taskStates,[card.id]:1})}>Lokal freigeben</button>}</div></header>
 <div className="dossier-grid"><section className="dossier-visual">
 {card.id==="IF-002"?<figure className="ref-shot gold-ref" aria-label="Gold API für Flex"><svg width="60" height="45" viewBox="0 0 60 45" aria-hidden="true"><path d="M12 6h34l9 29-12 7H3z" fill="#e6b84f" stroke="#a97827" strokeWidth="2"/><path d="M12 6h34l8 26H4z" fill="#ffdf80" stroke="#a97827" strokeWidth="2"/><path d="M17 14h26M14 24h31" stroke="#b27a27" strokeWidth="2"/></svg><b>Gold API für Flex</b></figure>:card.id==="IG-002"?<figure className="ref-shot"><figcaption><b>Originalvorlage</b></figcaption><a href="/ig-002-vorlage.svg" target="_blank" rel="noopener noreferrer"><img alt="Unveränderte Vorlage mit Fahrzeugkarte unter der Goldmaske" src="/ig-002-vorlage.svg"/></a></figure>:card.id==="CRM-004"?<figure className="ref-shot"><figcaption><b>Platzierung · Beispiel</b></figcaption><p>1. Station → Video oder Bild → <b>Kurztext</b></p><p>2. Station → Video oder Bild → <b>Kurztext</b></p></figure>:card.id==="CRM-005"?<figure className="ref-shot"><figcaption><b>Meine Investments · Originalausschnitt</b></figcaption><ProfitScreenshot data={smartBoardCrop}/></figure>:crmUrgent?<figure className="ref-shot"><figcaption><b>Fehlerbild · gemeldet</b></figcaption><p>5× nicht erreicht · kein Termin vorhanden</p><p><b>Ist:</b> Terminabsage per E-Mail</p><p><b>Soll:</b> Keine Terminabsage</p></figure>:zk?<figure className="ref-shot"><figcaption><b>Silber-Eingabe</b> · Fiktive Testwerte</figcaption><a href={"data:image/png;base64,"+zkGraphic} download="ZK-001-Silber-Testwerte.png"><img alt="Silberfelder ohne Grammangabe und Euro-Ausgabe mit Testwerten" src={"data:image/png;base64,"+zkGraphic}/></a></figure>:crm?<figure className="ref-shot"><figcaption><b>Hover-Vorschau</b> · Beispieldaten</figcaption><a href={"data:image/png;base64,"+crmGraphic} download="CRM-001-Hover.png"><img alt="Gold-Leads-Übersicht mit Hover direkt am Namen" src={"data:image/png;base64,"+crmGraphic}/></a></figure>:flex?<figure className="ref-shot"><figcaption><b>Referenz</b> · Mitgelieferte Grafik</figcaption><img alt="Didit-Anbietergrafik" src={"data:image/png;base64,"+diditGraphic}/></figure>:<><div className="democrops dossier-crops"><figure><figcaption><b>ALT</b> · Einzeljahre</figcaption>{alt}</figure><div className="visual-arrow" aria-hidden="true">→</div><figure><figcaption><b>NEU</b> · Alle Jahre</figcaption><div className="demorow">Alle Jahre<span aria-label="Vorausgewählt">✓</span></div>{alt}</figure></div><button className="expand-compare" onClick={()=>Z(true)}>Vergleich vergrößern</button></>}
 </section><div><section className="workbox blue-brief" aria-label="Arbeitsauftrag für die IT"><h3>Arbeitsauftrag für die IT</h3><p className="where">{demoOrders[card.id].where}</p><p>{demoOrders[card.id].brief}</p><p><strong>Test:</strong> {demoOrders[card.id].acceptance}</p>
