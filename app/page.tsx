@@ -83,6 +83,8 @@ function PrivateBoard(){
  const [visual,G]=useState<{before_png:string;after_png?:string|null;addition:string;visual_kind:string;reference_url?:string}|null>(null);
  const [token,T]=useState(""),[uid,U]=useState(""),[email,E]=useState(""),[pass,W]=useState(""),[projects,P]=useState<Project[]>([]),[tasks,D]=useState<Task[]>([]),[filter,F]=useState(""),[q,Q]=useState(""),[selected,S]=useState<Task|null>(null),[events,V]=useState<EventRow[]>([]),[err,X]=useState(""),[busy,B]=useState(false),[draft,N]=useState(false),[raw,R]=useState(""),[code,C]=useState(""),[role,A]=useState<Record<string,string>>({});
  const [doneOnly,DO]=useState(false);
+ const openedDeepLink=useRef(false);
+ useEffect(()=>{if(!token||openedDeepLink.current)return;openedDeepLink.current=true;const no=new URLSearchParams(location.search).get("task");const t=tasks.find(x=>x.task_no===no);if(t){F(t.project_code);DO(t.state==="done");void run(async()=>show(t,token));}},[token,tasks]);
  async function load(t:string){await req("/rest/v1/rpc/portal_claim_access",t,{});const [p,d,m]=await Promise.all([req<Project[]>("/rest/v1/portal_projects?select=code,name&order=name",t),req<Task[]>("/rest/v1/portal_tasks?select=*&order=updated_at.desc",t),req<{project_code:string;role:string}[]>("/rest/v1/rpc/portal_my_roles",t,{})]);P(p);D(d);S(current=>current?d.find(task=>task.id===current.id)??null:null);A(Object.fromEntries(m.map(x=>[x.project_code,x.role])));return d;}
  async function show(t:Task,k=token){S(t);V([]);G(null);const [rows,images]=await Promise.all([req<EventRow[]>("/rest/v1/portal_events?select=*&task_id=eq."+encodeURIComponent(t.id)+"&order=created_at.desc,id.desc",k),req<{before_png:string;after_png?:string|null;addition:string;visual_kind:string;reference_url?:string}[]>("/rest/v1/portal_task_visuals?select=before_png,after_png,addition,visual_kind,reference_url&task_id=eq."+encodeURIComponent(t.id),k)]);V(rows);G(images[0]??null);}
  async function run(fn:()=>Promise<void>){if(busy)return;B(true);X("");try{await fn()}catch(e){X(e instanceof Error?e.message:"Aktion fehlgeschlagen.")}finally{B(false)}}
@@ -142,7 +144,7 @@ export default function Entry(){
 function DemoBoard(){
  const [showIntake,setShowIntake]=useState(false);
  useEffect(()=>{setShowIntake(new URLSearchParams(location.search).get("meldung")==="1")},[]);
- const [project,P]=useState("Alle Projekte"),[selected,B]=useState("IG-001"),[taskStates,S]=useState<Record<string,number>>({"IF-001":1,"CRM-001":1,"CRM-002":1,"ZK-001":1}),[taskNotes,N]=useState<Record<string,{role:"owner"|"it";txt:string;at:string}[]>>({}),[memo,M]=useState(""),[demoChecks,I]=useState<Record<string,string>>({}),[zoom,Z]=useState(false);
+ const [project,P]=useState("Alle Projekte"),[selected,B]=useState("IG-001"),[taskStates,S]=useState<Record<string,number>>({"IG-001":1,"IF-001":1,"CRM-001":1,"CRM-002":1,"ZK-001":1}),[taskNotes,N]=useState<Record<string,{role:"owner"|"it";txt:string;at:string}[]>>({}),[memo,M]=useState(""),[demoChecks,I]=useState<Record<string,string>>({}),[zoom,Z]=useState(false);
  const [doneOnly,DO]=useState(false);
  const [localPriorities,setLocalPriorities]=useState<Record<string,Priority>>({});
  useEffect(()=>{try{const stored=JSON.parse(localStorage.getItem("aknuya-preview-priorities-v1")||"{}");if(stored&&typeof stored==="object")setLocalPriorities(Object.fromEntries(Object.entries(stored).filter(([k,v])=>/^(?:(IG|IF|CRM|ZK)-001|CRM-002)$/.test(k)&&isPriority(v))) as Record<string,Priority>);}catch{}},[]);
