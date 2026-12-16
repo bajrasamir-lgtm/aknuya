@@ -66,7 +66,7 @@ export default function Entry(){
  return enabled?<PrivateBoard/>:<DemoBoard/>;
 }
 function DemoBoard(){
- const [project,P]=useState("Alle Projekte"),[selected,B]=useState("IG-001"),[taskStates,S]=useState<Record<string,number>>({}),[taskNotes,N]=useState<Record<string,string[]>>({}),[memo,M]=useState(""),[zoom,Z]=useState(false);
+ const [project,P]=useState("Alle Projekte"),[selected,B]=useState("IG-001"),[taskStates,S]=useState<Record<string,number>>({"IF-001":1}),[taskNotes,N]=useState<Record<string,string[]>>({}),[memo,M]=useState(""),[zoom,Z]=useState(false);
  const demoStages=["Gesammelt","Freigegeben","In Bearbeitung","Zur Kontrolle","Erledigt"];
  const cards=[{id:"IG-001",title:"Alle Jahre",project:"Inspire Gold"},{id:"IF-001",title:"Didit-KYC nach Goldkauf",project:"Inspire Flex"}];
  const visible=cards.filter(t=>project==="Alle Projekte"||project===t.project);
@@ -86,7 +86,7 @@ function DemoBoard(){
  <p><b>Fundstelle:</b> Inspire Gold › Meine Transaktionen › Zahlungen</p>
  <div className="democrops"><figure><figcaption>ALT · Einzeljahre</figcaption>{alt}</figure><figure><figcaption>NEU · Ein neuer Eintrag</figcaption><div className="demorow">Alle Jahre<span aria-label="Vorausgewählt">✓</span></div>{alt}</figure></div>
  <p><b>Auftrag:</b> Oben „Alle Jahre“ ergänzen und vorauswählen. Die Einzeljahre und das restliche Design unverändert lassen.</p></>}
- <div className="demo-action">{!flex&&<button onClick={()=>Z(true)}>Vergleich vergrößern</button>}{status<4?<button className="primary" onClick={()=>S({...taskStates,[card.id]:status+1})}>{["Testweise freigeben","Bearbeitung starten","✓ Zur Kontrolle","Abnehmen"][status]}</button>:<button onClick={()=>{S({...taskStates,[card.id]:0});N({...taskNotes,[card.id]:[]});M("")}}>Demo zurücksetzen</button>}</div>
+ <div className="demo-action">{!flex&&<button onClick={()=>Z(true)}>Vergleich vergrößern</button>}{status<4?<button className="primary" onClick={()=>S({...taskStates,[card.id]:status+1})}>{["Testweise freigeben","Bearbeitung starten","✓ Zur Kontrolle","Abnehmen"][status]}</button>:<button onClick={()=>{S({...taskStates,[card.id]:card.id==="IF-001"?1:0});N({...taskNotes,[card.id]:[]});M("")}}>Demo zurücksetzen</button>}</div>
  <form onSubmit={e=>{e.preventDefault();if(memo.trim()){N({...taskNotes,[card.id]:[...notes,new Date().toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"})+" · "+memo.trim()]});M("")}}}><label>Testkommentar<textarea maxLength={300} value={memo} onChange={e=>M(e.target.value)} placeholder="Nur Testtext, keine Kundendaten"/></label><button>In der Vorschau anzeigen</button></form>
  {notes.map((s,i)=><p key={i}>{s}</p>)}
  </article>}</section></div>
