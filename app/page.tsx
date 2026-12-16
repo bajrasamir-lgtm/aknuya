@@ -1,65 +1,57 @@
-import Image from "next/image";
-
-export default function Home() {
-  return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
-  );
+"use client";
+import {useEffect,useState,type FormEvent} from "react";
+const url="https://mpxioziyoaswfjlfwihl.supabase.co", key="sb_publishable_vhz6QfjcQE-OybNBQp1sFg_S8CVUWwR";
+const states=[["collected","Gesammelt"],["preparing","Vorbereitung"],["approval","Zur Freigabe"],["released","Freigegeben"],["working","In Arbeit"],["review","Zur Kontrolle"],["changes","Nachbessern"],["done","Erledigt"]];
+type Task={id:string;task_no:string;project_code:string;area:string;title:string;brief:string;acceptance:string;state:string;version:number;review_at?:string;review_by?:string};
+type Project={code:string;name:string};
+type EventRow={id:number;actor_id?:string;event_kind:string;body:string;created_at:string};
+const when=(s:string)=>new Date(s).toLocaleString("de-DE");
+async function req<T>(path:string,t?:string,data?:unknown):Promise<T>{
+ const r=await fetch(url+path,{cache:"no-store",method:data===undefined?"GET":"POST",headers:{"apikey":key,...(t?{Authorization:"Bearer "+t}:{}),...(data===undefined?{}:{"Content-Type":"application/json"})},...(data===undefined?{}:{body:JSON.stringify(data)})});
+ if(!r.ok){if(r.status===401)throw Error("Anmeldung fehlt oder ist abgelaufen.");if(r.status===403)throw Error("Für diese Aktion fehlt die Freigabe.");if(r.status===409)throw Error("Die Aufgabe wurde inzwischen geändert. Bitte neu laden.");throw Error("Aktion nicht gespeichert. Bitte kontrolliere die Eingabe und den Zugriff.")} 
+ const str=await r.text();return (str?JSON.parse(str):null) as T;
+}
+function choose(s:string,list:Project[]){
+ const matches=[[/\bflex\b/i,"if"],[/gold\s*sparplan|inspire gold|\bxl\b/i,"ig"],[/halal\s*check|halal community|\bhco\b/i,"hco"],[/pocket muslim|hifz|ask a sheikh/i,"pm"],[/\bcrm\b/i,"crm"]].filter(([a,b])=>(a as RegExp).test(s)&&list.some(p=>p.code===b));return matches.length===1?String(matches[0][1]):"";
+}
+export default function Home(){
+ const [activate,Z]=useState(false),[notice,Y]=useState("");
+ const [visual,G]=useState<{before_png:string;addition:string}|null>(null);
+ const [token,T]=useState(""),[uid,U]=useState(""),[email,E]=useState(""),[pass,W]=useState(""),[projects,P]=useState<Project[]>([]),[tasks,D]=useState<Task[]>([]),[filter,F]=useState(""),[q,Q]=useState(""),[selected,S]=useState<Task|null>(null),[events,V]=useState<EventRow[]>([]),[err,X]=useState(""),[busy,B]=useState(false),[draft,N]=useState(false),[raw,R]=useState(""),[code,C]=useState(""),[role,A]=useState<Record<string,string>>({});
+ async function load(t:string){await req("/rest/v1/rpc/portal_claim_access",t,{});const [p,d,m]=await Promise.all([req<Project[]>("/rest/v1/portal_projects?select=code,name&order=name",t),req<Task[]>("/rest/v1/portal_tasks?select=*&order=updated_at.desc",t),req<{project_code:string;role:string}[]>("/rest/v1/rpc/portal_my_roles",t,{})]);P(p);D(d);A(Object.fromEntries(m.map(x=>[x.project_code,x.role])));return d;}
+ async function show(t:Task,k=token){S(t);V([]);G(null);const [rows,images]=await Promise.all([req<EventRow[]>("/rest/v1/portal_events?select=*&task_id=eq."+encodeURIComponent(t.id)+"&order=created_at.desc,id.desc",k),req<{before_png:string;addition:string}[]>("/rest/v1/portal_task_visuals?select=before_png,addition&task_id=eq."+encodeURIComponent(t.id),k)]);V(rows);G(images[0]??null);}
+ async function run(fn:()=>Promise<void>){if(busy)return;B(true);X("");try{await fn()}catch(e){X(e instanceof Error?e.message:"Aktion fehlgeschlagen.")}finally{B(false)}}
+ useEffect(()=>{const u=new URLSearchParams(location.hash.slice(1));const a=u.get("access_token");if(!a)return;history.replaceState(null,"",location.pathname);void run(async()=>{const me=await req<{id:string}>("/auth/v1/user",a);await load(a);T(a);U(me.id);});},[]);
+ function login(e:FormEvent){e.preventDefault();void run(async()=>{if(activate){if(pass.length<12) throw Error("Wähle mindestens zwölf Zeichen.");await req("/auth/v1/signup?redirect_to="+encodeURIComponent(location.origin+"/"),undefined,{email,password:pass});W("");Y("Wenn der Versand für Deine Adresse unterstützt wird, erhältst Du eine Bestätigungs-E-Mail. Eine Anmeldung allein gibt noch keinen Zugriff.");Z(false);return;}const a=await req<{access_token:string;user:{id:string}}>("/auth/v1/token?grant_type=password",undefined,{email,password:pass});W("");await load(a.access_token);T(a.access_token);U(a.user.id)});}
+ function magic(){if(!email.trim()||!email.includes("@")){X("Bitte zuerst Deine E-Mail-Adresse eingeben.");return;}void run(async()=>{await req("/auth/v1/otp?redirect_to="+encodeURIComponent(location.origin+"/"),undefined,{email:email.trim(),create_user:true});Y("Falls diese Adresse hier zugelassen ist und der Mailversand eingerichtet ist, kommt ein Anmeldelink.");});}
+ async function update(s:string){if(!selected)return;await run(async()=>{await req("/rest/v1/rpc/portal_transition",token,{p_id:selected.id,p_version:selected.version,p_state:s});const d=await load(token),t=d.find(x=>x.id===selected.id);if(t)await show(t)})}
+ function comment(e:FormEvent<HTMLFormElement>){e.preventDefault();if(!selected)return;const f=e.currentTarget;const body=String(new FormData(f).get("body")||"").trim();if(!body)return;void run(async()=>{await req("/rest/v1/rpc/portal_comment",token,{p_id:selected.id,p_body:body});await show(selected);f.reset()});}
+ function add(e:FormEvent<HTMLFormElement>){e.preventDefault();const f=new FormData(e.currentTarget);void run(async()=>{await req("/rest/v1/portal_tasks",token,{task_no:"IT-"+crypto.randomUUID().slice(0,8).toUpperCase(),project_code:code,area:String(f.get("area")),title:String(f.get("title")),brief:raw,priority:String(f.get("priority"))});await load(token);N(false);R("");C("")});}
+ const open=(c:string)=>tasks.filter(t=>t.state!=="done"&&(!c||t.project_code===c)).length;
+ const matches=tasks.filter(t=>(!filter||t.project_code===filter)&&[t.task_no,t.title,t.area].join(" ").toLowerCase().includes(q.trim().toLowerCase()));
+ const r=selected?role[selected.project_code]:"";
+ const transitions=selected?(r==="admin" ? ({collected:["preparing"],preparing:["approval"],approval:["released"],released:["working"],working:["review"],review:["done","changes"],changes:["working","review"]} as Record<string,string[]>)[selected.state] : r==="it" ? ({released:["working"],working:["review"],changes:["working","review"]} as Record<string,string[]>)[selected.state] : []):[];
+ const name=(state:string)=>states.find(x=>x[0]===state)?.[1]??state;
+ return <main className="portal">
+ <style>{`
+ .portal{font:16px system-ui;color:#17283f;min-height:100vh;background:#edf3fa;padding:24px}.portal *{box-sizing:border-box}
+ .top,.meta,.actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+ .layout{display:grid;grid-template-columns:202px minmax(0,1fr);gap:16px}.side{background:#102746;color:#fff;padding:12px;border-radius:8px}.side button{display:flex;justify-content:space-between;width:100%;color:inherit;background:transparent;border-color:#45648a;margin:6px 0}
+ .panel,.lane{background:#fff;border:1px solid #c9d9eb;border-radius:8px;padding:14px;margin:12px 0}.lanes{display:grid;grid-template-columns:repeat(8,minmax(155px,1fr));overflow-x:auto;gap:10px}.lane{background:#f4f8fe}.lane button{display:block;background:white;width:100%;margin-top:6px;text-align:left}.lane small{display:block}.tag{font-size:14px;color:#3e5a83}.portal button,.portal input,.portal textarea,.portal select{font:inherit;color:inherit;border:1px solid #8fa6c3;background:white;border-radius:5px;padding:8px 10px}.portal button{cursor:pointer}.portal button:disabled{cursor:wait;opacity:.55}.portal button.primary{background:#145dc0;color:white;border-color:#145dc0}.portal label{display:block;margin:8px 0}.portal label input,.portal label textarea,.portal label select{display:block;width:100%;margin-top:4px}.portal h1,.portal h2,.portal h3{margin:5px 0 12px}.portal p{margin:9px 0}.portal form,.portal article{max-width:950px}.error{color:#8e1520}.brief{white-space:pre-wrap}.login{max-width:470px!important;margin:6vh auto!important}.portal details{margin-top:14px}.visual-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;max-width:680px;margin:14px 0}.visual-pair figure{margin:0;padding:10px;border:1px solid #bccde4;border-radius:7px;background:#f8fbff}.visual-pair figcaption{font-weight:700;padding:0 0 9px}.visual-pair img{height:auto;width:100%;display:block}.visual-pair .new-row{background:#dcecff;color:#11467d;font-weight:700;padding:5% 11%;border:1px solid #c6dafa;border-radius:4px}.visual-pair .check{float:right}.side strong{padding-left:7px}@media(max-width:720px){.portal{padding:12px}.layout{display:block}.side{display:flex;overflow-x:auto;gap:8px}.side button{white-space:nowrap;width:auto}.lanes{grid-template-columns:repeat(8,minmax(150px,1fr))}}
+ `}</style>
+ {!token?<form className="panel login" onSubmit={login}><span className="tag">Nur für berechtigte Personen</span><h1>Projektportal</h1><label>E-Mail<input type="email" autoComplete="username" value={email} onChange={e=>E(e.target.value)} required/></label><label>Passwort<input type="password" autoComplete={activate?"new-password":"current-password"} value={pass} onChange={e=>W(e.target.value)} required/></label><button className="primary" disabled={busy}>{activate?"Zugang aktivieren":"Anmelden"}</button> <button type="button" onClick={()=>{Z(!activate);Y("");X("");}}>{activate?"Zur Anmeldung":"Erstmalig anmelden"}</button> <button type="button" disabled={busy} onClick={magic}>Anmeldelink ohne Passwort</button>{notice&&<p role="status">{notice}</p>}{err&&<p className="error" role="alert">{err}</p>}</form>:<>
+ <header className="top"><h1>IT-Projektportal</h1><div className="actions">{Object.values(role).some(x=>x!=="it")&&<button className="primary" onClick={()=>N(!draft)}>Anforderung erfassen</button>}<button disabled={busy} onClick={()=>void run(async()=>{await load(token)})}>Aktualisieren</button><button onClick={()=>{T("");U("");P([]);D([]);A({});S(null);V([]);N(false);R("");C("");W("");X("");}}>Abmelden</button></div></header>
+ {err&&<p className="error" role="alert">{err}</p>}{!projects.length&&<p className="panel">Angemeldet, aber noch keinem Projekt zugeordnet.</p>}
+ <div className="layout"><nav className="side" aria-label="Projekte">{[{code:"",name:"Alle Projekte"},...projects].map(p=><button key={p.code} aria-current={filter===p.code} onClick={()=>F(p.code)}>{p.name}<strong>{open(p.code)}</strong></button>)}</nav><div>
+ {draft&&<form className="panel" onSubmit={add}><h2>Neuer Entwurf</h2><label>Titel<input name="title" required maxLength={200}/></label><label>Beschreibung<textarea rows={4} required maxLength={20000} value={raw} onChange={e=>R(e.target.value)}/></label><button type="button" onClick={()=>C(choose(raw,projects.filter(p=>role[p.code]!=="it")))}>Projekt vorschlagen</button><label>Projekt<select value={code} onChange={e=>C(e.target.value)} required><option value="">Projekt auswählen</option>{projects.filter(p=>role[p.code]!=="it").map(p=><option key={p.code} value={p.code}>{p.name}</option>)}</select></label><label>Bereich<input name="area" required placeholder="Mobil / Web / Admin"/></label><label>Priorität<select name="priority"><option value="normal">Normal</option><option value="high">Hoch</option><option value="urgent">Dringend</option></select></label><button className="primary" disabled={busy}>Entwurf speichern</button></form>}
+ <div className="meta"><h2>Pipeline</h2><input type="search" placeholder="Aufgaben suchen" aria-label="Aufgaben suchen" value={q} onChange={e=>Q(e.target.value)}/></div>
+ <div className="lanes">{states.map(([s,l])=><section className="lane" key={s}><h3>{l} · {matches.filter(t=>t.state===s).length}</h3>{matches.filter(t=>t.state===s).map(t=><button key={t.id} disabled={busy} onClick={()=>void run(async()=>show(t))}><small className="tag">{t.task_no} · {projects.find(p=>p.code===t.project_code)?.name}</small>{t.title}</button>)}</section>)}</div>
+ {selected&&<article className="panel"><p className="tag">{selected.task_no} · {selected.area} · {name(selected.state)} · Version {selected.version}</p><h2>{selected.title}</h2>{selected.task_no==="IG-001"&&<p><strong>Fundstelle:</strong> Inspire Gold › Meine Transaktionen › Zahlungen</p>}
+ {visual&&/^[A-Za-z0-9+/]+=*$/.test(visual.before_png)&&<div className="visual-pair"><figure><figcaption>ALT · Einzeljahre</figcaption><img alt="Originalausschnitt: Jahresliste 2020 bis 2026" src={"data:image/png;base64,"+visual.before_png}/></figure><figure><figcaption>NEU · Alle Jahre ergänzen</figcaption><div className="new-row">{visual.addition}<span className="check" aria-label="Standardmäßig ausgewählt">✓</span></div><img alt="Dieselbe, unveränderte Jahresliste unter dem neuen Eintrag" src={"data:image/png;base64,"+visual.before_png}/></figure></div>}
+ <h3>Arbeitsauftrag</h3><p className="brief">{selected.brief}</p>{selected.acceptance&&<p><strong>Abnahme:</strong> {selected.acceptance}</p>}{selected.review_at&&<p><strong>Zur Kontrolle vorgelegt:</strong> {when(selected.review_at)}{selected.review_by===uid?" · von Dir":""}</p>}
+ <div className="actions">{(transitions||[]).map(s=><button className="primary" disabled={busy} key={s} onClick={()=>void update(s)}>{s==="review"?"✓ Abhaken und zur Kontrolle":s==="done"?"Abnehmen und erledigen":name(s)}</button>)}</div>
+ <form onSubmit={comment}><label>Kommentar oder Rückfrage<textarea required name="body" rows={2} maxLength={4000}/></label><button disabled={busy}>Kommentar speichern</button></form>
+ <details><summary>Verlauf</summary>{events.length?events.map(v=><p key={v.id}><span className="tag">{when(v.created_at)}{v.actor_id===uid?" · Du":""}</span> · {v.event_kind==="state"?v.body.split(" -> ").map(name).join(" → "):v.body}</p>):<p>Noch keine Einträge.</p>}</details></article>}
+ </div></div></>}
+ </main>;
 }
