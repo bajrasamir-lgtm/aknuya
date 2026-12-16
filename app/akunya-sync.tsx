@@ -25,7 +25,7 @@ function parseSnapshot(data:unknown):Snapshot{
   const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==="object"&&!Array.isArray(value);
   if(!isRole(v.role)||typeof v.version!=="number"||!Number.isSafeInteger(v.version)||
     !record(v.states)||!record(v.priorities)||!record(v.order)||!record(v.checks)||!record(v.notes))throw Error("Invalid sync snapshot");
-  return v as Snapshot;
+  return v as unknown as Snapshot;
 }
 export function useAkunyaSync(url:string,key:string){
   const [device,setDevice]=useState<string|null|undefined>(undefined);
@@ -92,7 +92,7 @@ export function useAkunyaSync(url:string,key:string){
       const p=await rpc("pair",code) as {device?:unknown;role?:unknown}|null;
       if(!p||typeof p.device!=="string"||!devicePattern.test(p.device)||!isRole(p.role))throw Error("Invalid pair response");
       try{localStorage.setItem(storage,p.device)}
-      catch{setConnection("Der Browser kann die Verbindung nicht dauerhaft speichern.")}
+      catch{setError("Der Browser kann die Verbindung nicht dauerhaft speichern. Nach dem Neuladen ist ein neuer Code nötig.")}
       setDevice(p.device);
       return true;
     }catch(e){setError(friendly(e,"Verbindung fehlgeschlagen. Bitte erneut versuchen oder einen neuen Code anfordern."));return false}
@@ -130,13 +130,13 @@ export function useAkunyaSync(url:string,key:string){
     finally{end()}
   }
   async function disconnect(){
-    if(!device||!begin())return;
+    if(!device||!begin())return false;
     try{
       try{await rpc("disconnect",device)}
       catch(e){if(!(e instanceof SyncError&&e.code==="42501"))throw e}
       try{localStorage.removeItem(storage)}catch{/* no persistence */}
-      setOnline(null);setInvite(null);setConnection("");setDevice(null);pendingNote.current=null;
-    }catch{setError("Der Browser konnte nicht getrennt werden. Bitte erneut versuchen.")}
+      setOnline(null);setInvite(null);setConnection("");setDevice(null);pendingNote.current=null;return true;
+    }catch{setError("Der Browser konnte nicht getrennt werden. Bitte erneut versuchen.");return false}
     finally{end()}
   }
   async function copy(){
@@ -144,7 +144,19 @@ export function useAkunyaSync(url:string,key:string){
     try{await navigator.clipboard.writeText(invite.code);setCopied(true)}
     catch{setError("Code bitte markieren und manuell kopieren.")}
   }
-  return {mode:device===undefined?"checking":device===null?"local":"online",online,busy,error,connection,invite,copied,pair,mutate,submitNote,issue,disconnect,copy};
+  function exportLocal(){
+    try{
+      const data:Record<string,unknown>={};
+      for(const name of ["aknuya-preview-work-v1","aknuya-preview-priorities-v1","aknuya-preview-order-v1"]){
+        const saved=localStorage.getItem(name);
+        if(saved!==null){try{data[name]=JSON.parse(saved)}catch{data[name]=saved}}
+      }
+      const download=URL.createObjectURL(new Blob([JSON.stringify({format:"akunya-local-v1",exportedAt:new Date().toISOString(),data},null,2)],{type:"application/json"}));
+      const link=document.createElement("a");link.href=download;link.download="akunya-lokaler-stand.json";
+      document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(download),1000);
+    }catch{setError("Der lokale Stand konnte nicht heruntergeladen werden.")}
+  }
+  return {exportLocal,mode:device===undefined?"checking":device===null?"local":"online",online,busy,error,connection,invite,copied,pair,mutate,submitNote,issue,disconnect,copy};
 }
 export function AkunyaDeviceControls({sync,onModeChange}:{
   sync:ReturnType<typeof useAkunyaSync>;onModeChange:()=>void
@@ -163,10 +175,11 @@ export function AkunyaDeviceControls({sync,onModeChange}:{
         <button type="button" disabled={sync.busy||!!sync.connection} onClick={()=>void sync.issue("owner")}>Code für eigenes Gerät</button>
       </div>}
       {sync.invite&&<p className="device-code"><label>{sync.invite.role==="it"?"IT-Gerätecode":"Verwaltungs-Gerätecode"} · einmalig<input aria-label="Einmaliger Gerätecode" readOnly value={sync.invite.code} spellCheck={false} /></label><button type="button" onClick={()=>void sync.copy()}>{sync.copied?"Kopiert":"Code kopieren"}</button></p>}
-      <button type="button" disabled={sync.busy} onClick={()=>void sync.disconnect().then(onModeChange)}>Dieses Gerät trennen</button>
+      <button type="button" disabled={sync.busy} onClick={()=>void sync.disconnect().then(ok=>{if(ok)onModeChange()})}>Dieses Gerät trennen</button>
     </>:<form onSubmit={join}>
       <label htmlFor="device-pair-code">Einmaligen Gerätecode eingeben</label>
       <div className="device-buttons"><input id="device-pair-code" type="password" autoComplete="off" autoCapitalize="off" spellCheck={false} maxLength={40} value={code} onChange={e=>setCode(e.target.value)} required /><button disabled={sync.busy||sync.mode==="checking"}>Verbinden</button></div>
     </form>}
+    <button type="button" onClick={sync.exportLocal}>Lokalen Stand sichern</button>
   </details>;
 }
