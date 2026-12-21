@@ -1,9 +1,22 @@
 -- Review-only staging adapter. Do not apply to a production database.
 -- After isolated review, explicitly grant EXECUTE in staging only.
 begin;
+-- Credential scopes are separate from the legacy pairing namespace.
 create table portal_private.akunya_canonical_devices (
-  digest bytea primary key references portal_private.akunya_devices(digest) on delete cascade,
-  user_id uuid not null references auth.users(id) on delete cascade
+  digest bytea primary key check(octet_length(digest)=32),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  device_role text not null check(device_role in ('owner','it')),
+  project_codes text[] not null check(cardinality(project_codes) between 1 and 50 and array_position(project_codes,null) is null),
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now()
+);
+create table portal_private.akunya_canonical_invites (
+  digest bytea primary key check(octet_length(digest)=32),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  device_role text not null check(device_role in ('owner','it')),
+  project_codes text[] not null check(cardinality(project_codes) between 1 and 50 and array_position(project_codes,null) is null),
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now()
 );
 create table portal_private.akunya_canonical_order (
   task_id uuid primary key references public.portal_tasks(id) on delete cascade,
@@ -23,9 +36,10 @@ create table portal_private.akunya_canonical_audit (
   unique(user_id,request_id)
 );
 alter table portal_private.akunya_canonical_devices enable row level security;
+alter table portal_private.akunya_canonical_invites enable row level security;
 alter table portal_private.akunya_canonical_order enable row level security;
 alter table portal_private.akunya_canonical_audit enable row level security;
-revoke all on portal_private.akunya_canonical_devices, portal_private.akunya_canonical_order, portal_private.akunya_canonical_audit from public, anon, authenticated;
+revoke all on portal_private.akunya_canonical_devices, portal_private.akunya_canonical_invites, portal_private.akunya_canonical_order, portal_private.akunya_canonical_audit from public, anon, authenticated, service_role;
 create index akunya_canonical_comment_counts on public.portal_events(task_id, id) where event_kind='comment';
 
 create function portal_private.akunya_canonical_actions(p_role text,p_state text) returns text[]
@@ -54,42 +68,93 @@ returns jsonb language sql stable set search_path='' as $fn$
 $fn$;
 revoke all on function portal_private.akunya_canonical_card(public.portal_tasks,text) from public, anon, authenticated;
 
+-- Private issuance for an already authorized DB operator; never exposed as an RPC.
+-- The operator verifies the recipient identity and private delivery channel before calling it.
+create function portal_private.akunya_issue_canonical_invite(
+  p_user_id uuid,p_device_role text,p_project_codes text[],p_minutes integer default 10
+) returns text language plpgsql security invoker set search_path='' as $fn$
+declare v_member_role text; v_invite text; v_distinct integer; v_memberships integer;
+begin
+  v_member_role:=case p_device_role when 'owner' then 'admin' when 'it' then 'it' end;
+  if p_user_id is null or v_member_role is null or p_minutes is null or p_minutes not between 5 and 30
+    or p_project_codes is null or array_ndims(p_project_codes) is distinct from 1
+    or cardinality(p_project_codes) not between 1 and 50 or array_position(p_project_codes,null) is not null then
+    raise exception 'Einladungsanfrage ungültig' using errcode='22023';
+  end if;
+  select count(distinct p.code) into v_distinct from unnest(p_project_codes) p(code);
+  if v_distinct<>cardinality(p_project_codes) then raise exception 'Doppelte Projektfreigabe' using errcode='22023'; end if;
+  select count(*) into v_memberships from (
+    select m.project_code from portal_private.members m where m.user_id=p_user_id and m.role=v_member_role
+      and m.project_code=any(p_project_codes) order by m.project_code for share
+  ) s;
+  if v_memberships<>cardinality(p_project_codes) then raise exception 'Projektfreigabe fehlt' using errcode='42501'; end if;
+  v_invite:=encode(extensions.gen_random_bytes(16),'hex');
+  insert into portal_private.akunya_canonical_invites(digest,user_id,device_role,project_codes,expires_at)
+    values(extensions.digest(v_invite,'sha256'),p_user_id,p_device_role,p_project_codes,now()+make_interval(mins=>p_minutes));
+  return v_invite;
+end $fn$;
+revoke all on function portal_private.akunya_issue_canonical_invite(uuid,text,text[],integer) from public, anon, authenticated, service_role;
+
 create function public.akunya_canonical_v2(p_action text,p_code text,p_args jsonb default '{}'::jsonb)
 returns jsonb language plpgsql security definer set search_path='' as $fn$
 declare
-  v_user uuid; v_device_role text; v_role text; v_project text; v_digest bytea;
+  v_user uuid; v_device_role text; v_role text; v_project text; v_digest bytea; v_scope text[];
+  v_invitation portal_private.akunya_canonical_invites; v_token text; v_memberships integer;
   v_ticket uuid; v_request uuid; v_fingerprint bytea; v_previous record;
   v_task public.portal_tasks; v_version integer; v_state text; v_text text;
   v_priority text; v_lane text; v_ids uuid[]; v_size integer; v_count integer;
   v_result jsonb; v_viz jsonb; v_events jsonb; v_projects jsonb; v_tasks jsonb;
 begin
+  if jsonb_typeof(p_args) is distinct from 'object' or octet_length(p_args::text)>50000 then
+    raise exception 'Anfrage ungültig' using errcode='22023';
+  end if;
+  if p_action='pair' then
+    if p_code is null or p_code !~ '^[0-9a-f]{32}$' or p_args<>'{}'::jsonb then
+      raise exception 'Einladung ungültig' using errcode='42501';
+    end if;
+    v_digest:=extensions.digest(p_code,'sha256');
+    select i.* into v_invitation from portal_private.akunya_canonical_invites i
+      where i.digest=v_digest and i.expires_at>clock_timestamp() for update;
+    if not found or v_invitation.expires_at<=clock_timestamp() then
+      raise exception 'Einladung ungültig' using errcode='42501';
+    end if;
+    v_role:=case v_invitation.device_role when 'owner' then 'admin' when 'it' then 'it' end;
+    select count(*) into v_memberships from (
+      select m.project_code from portal_private.members m
+        where m.user_id=v_invitation.user_id and m.role=v_role and m.project_code=any(v_invitation.project_codes)
+        order by m.project_code for share
+    ) s;
+    if v_memberships<>cardinality(v_invitation.project_codes) then
+      raise exception 'Einladung ungültig' using errcode='42501';
+    end if;
+    v_token:=encode(extensions.gen_random_bytes(32),'hex');
+    insert into portal_private.akunya_canonical_devices(digest,user_id,device_role,project_codes,expires_at)
+      values(extensions.digest(v_token,'sha256'),v_invitation.user_id,v_invitation.device_role,
+        v_invitation.project_codes,now()+interval '90 days');
+    delete from portal_private.akunya_canonical_invites where digest=v_digest;
+    return jsonb_build_object('ok',true,'device',v_token);
+  end if;
   if p_code is null or p_code !~ '^[0-9a-f]{64}$' then
     raise exception 'Gerät nicht freigegeben' using errcode='42501';
   end if;
   v_digest:=extensions.digest(p_code,'sha256');
-  select m.user_id,d.role into v_user,v_device_role
-  from portal_private.akunya_devices d join portal_private.akunya_canonical_devices m on m.digest=d.digest
-  where d.digest=v_digest and d.kind='device' and d.expires_at>now()
-  for share of d,m;
+  select d.user_id,d.device_role,d.project_codes into v_user,v_device_role,v_scope
+    from portal_private.akunya_canonical_devices d where d.digest=v_digest and d.expires_at>now() for share of d;
   if not found then raise exception 'Gerät nicht freigegeben' using errcode='42501'; end if;
   v_role:=case v_device_role when 'owner' then 'admin' when 'it' then 'it' end;
-  if v_role is null or not exists(select 1 from portal_private.members m where m.user_id=v_user and m.role=v_role) then
+  if v_role is null or not exists(select 1 from portal_private.members m where m.user_id=v_user and m.role=v_role and m.project_code=any(v_scope)) then
     raise exception 'Keine Projektfreigabe' using errcode='42501';
   end if;
   if p_action is null or p_action not in ('load','detail','state','review','requestChanges','comment','priority','order') then
     raise exception 'Aktion unbekannt' using errcode='22023';
   end if;
-  if jsonb_typeof(p_args) is distinct from 'object' or octet_length(p_args::text)>50000 then
-    raise exception 'Anfrage ungültig' using errcode='22023';
-  end if;
-
   if p_action='load' then
     select coalesce(jsonb_agg(jsonb_build_object('code',p.code,'name',p.name) order by p.name),'[]'::jsonb)
       into v_projects from public.portal_projects p join portal_private.members m on m.project_code=p.code
-      where m.user_id=v_user and m.role=v_role;
+      where m.user_id=v_user and m.role=v_role and m.project_code=any(v_scope);
     select coalesce(jsonb_agg(portal_private.akunya_canonical_card(t,v_role) order by t.project_code,t.task_no),'[]'::jsonb)
       into v_tasks from public.portal_tasks t join portal_private.members m on m.project_code=t.project_code
-      where m.user_id=v_user and m.role=v_role
+      where m.user_id=v_user and m.role=v_role and m.project_code=any(v_scope)
         and (v_role='admin' or t.state in ('released','working','review','changes','done'));
     return jsonb_build_object('role',v_device_role,'projects',v_projects,'tasks',v_tasks);
   end if;
@@ -101,7 +166,7 @@ begin
     select t.project_code into v_project from public.portal_tasks t where t.id=v_ticket;
   end if;
   -- Hold the checked membership during the operation (revocation races fail closed).
-  perform 1 from portal_private.members m where m.project_code=v_project and m.user_id=v_user and m.role=v_role for share;
+  perform 1 from portal_private.members m where m.project_code=v_project and m.user_id=v_user and m.role=v_role and m.project_code=any(v_scope) for share;
   if not found then raise exception 'Aufgabe nicht zugänglich' using errcode='42501'; end if;
 
   if p_action='detail' then
