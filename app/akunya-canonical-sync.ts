@@ -7,8 +7,9 @@ import {parseCanonicalBoard,type CanonicalAction,type CanonicalTask} from "./aku
 type Role="owner"|"it";
 export type AkunyaStagingConfig={url:string;key:string;enrollment:boolean};
 class AkunyaDeviceDenied extends Error {}
-// Existing passwordless grant on the preview origin; the production origin is never queried by this hook.
-const deviceStore="aknuya-shared-device-v1";
+// New canonical credentials never enter the legacy slot; a legacy grant may be read only for existing staged mappings.
+const deviceStore="akunya-canonical-device-v2";
+const legacyDeviceStore="aknuya-shared-device-v1";
 const credential=/^[a-f0-9]{64}$/;
 
 export function isAkunyaStagingRequested(){
@@ -114,7 +115,7 @@ export function useCanonicalAkunya(config:AkunyaStagingConfig){
     return result.json();
   }
   useEffect(()=>{
-    try{const saved=localStorage.getItem(deviceStore);setDevice(saved&&credential.test(saved)?saved:null);}
+    try{const saved=localStorage.getItem(deviceStore)??localStorage.getItem(legacyDeviceStore);setDevice(saved&&credential.test(saved)?saved:null);}
     catch{setDevice(null);}
   },[]);
   useEffect(()=>{

@@ -66,7 +66,7 @@ export function CanonicalAkunyaBoard({config,initialTask,invitation,onInvitation
   const online=!!sync.snapshot&&!sync.connection;
   const showEnrollment=config.enrollment&&invitation.kind==="valid"&&!online&&(sync.mode==="unconnected"||sync.deviceDenied);
   async function activate(){
-    if(!showEnrollment||invitation.kind!=="valid")return;
+    if(!showEnrollment||invitation.kind!=="valid"||document.visibilityState!=="visible"||window.self!==window.top)return;
     try{await sync.enroll(invitation.code);}
     finally{onInvitationUsed();}
   }
