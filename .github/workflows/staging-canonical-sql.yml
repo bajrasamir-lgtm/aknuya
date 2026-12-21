@@ -1,0 +1,32 @@
+name: Disposable canonical board SQL check
+on:
+  push:
+    branches: [staging-canonical-board-rpc]
+    paths:
+      - "staging/canonical-board*"
+      - ".github/workflows/staging-canonical-sql.yml"
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run isolated synthetic SQL checks
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
+          container="akunya-postgres-ci"
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          docker run --rm --name "$container" -d --network none \
+            -e POSTGRES_PASSWORD -v "$PWD/staging:/test:ro" postgres:16-alpine >/dev/null
+          for i in {1..60}; do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec "$container" psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres \
+            -f /test/canonical-board-harness.psql
