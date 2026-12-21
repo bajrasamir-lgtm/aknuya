@@ -1,10 +1,12 @@
 "use client";
 
 import {useEffect,useRef,useState} from "react";
+import {completeAkunyaEnrollment,makeAkunyaRpcRequest} from "./akunya-invitation";
 import {parseCanonicalBoard,type CanonicalAction,type CanonicalTask} from "./akunya-canonical-contract";
 
 type Role="owner"|"it";
-export type AkunyaStagingConfig={url:string;key:string};
+export type AkunyaStagingConfig={url:string;key:string;enrollment:boolean};
+class AkunyaDeviceDenied extends Error {}
 // Existing passwordless grant on the preview origin; the production origin is never queried by this hook.
 const deviceStore="aknuya-shared-device-v1";
 const credential=/^[a-f0-9]{64}$/;
@@ -18,7 +20,7 @@ export function getAkunyaStagingConfig():AkunyaStagingConfig|null {
   try{
     const origin=new URL(url);
     if(origin.origin!==url||origin.protocol!=="https:"||!origin.hostname.endsWith(".supabase.co")||origin.hostname==="mpxioziyoaswfjlfwihl.supabase.co"||!key.startsWith("sb_publishable_"))return null;
-    return {url,key};
+    return {url,key,enrollment:process.env.NEXT_PUBLIC_AKUNYA_ENROLLMENT_STAGING==="1"};
   }catch{return null;}
 }
 
@@ -98,17 +100,15 @@ export function useCanonicalAkunya(config:AkunyaStagingConfig){
   const [detail,setDetail]=useState<CanonicalDetail|null>(null);
   const [busy,setBusy]=useState(false);
   const [connection,setConnection]=useState("");
+  const [deviceDenied,setDeviceDenied]=useState(false);
   const [notice,setNotice]=useState("");
   const generation=useRef(0),inFlight=useRef(false),pending=useRef<{fingerprint:string;id:string}|null>(null);
 
   async function rpc(action:string,code:string,args:RpcArgs={}):Promise<unknown>{
-    const result=await fetch(config.url+"/rest/v1/rpc/akunya_canonical_v2",{
-      method:"POST",headers:{apikey:config.key,"Content-Type":"application/json"},
-      credentials:"omit",cache:"no-store",signal:AbortSignal.timeout(10000),
-      body:JSON.stringify({p_action:action,p_code:code,p_args:args}),
-    });
+    const request=makeAkunyaRpcRequest(config.url,action,code,args);
+    const result=await fetch(request.url,{...request.init,headers:{apikey:config.key,"Content-Type":"application/json"},signal:AbortSignal.timeout(10000)});
     if(!result.ok){
-      if(result.status===401||result.status===403)throw Error("Dieses Gerät hat keinen Zugriff auf den gemeinsamen Stand.");
+      if(result.status===401||result.status===403)throw new AkunyaDeviceDenied("Dieses Gerät hat keinen Zugriff auf den gemeinsamen Stand.");
       throw Error("Akunya konnte die Änderung oder Abfrage nicht bestätigen.");
     }
     return result.json();
@@ -128,14 +128,14 @@ export function useCanonicalAkunya(config:AkunyaStagingConfig){
       try{
         const next=parseAkunyaStagingSnapshot(await rpc("load",token));
         if(cancelled||epoch!==generation.current)return;
-        setSnapshot(next);setConnection("");
+        setSnapshot(next);setConnection("");setDeviceDenied(false);
         if(activeTask&&next.tasks.some(t=>t.id===activeTask)){
           const v=parseAkunyaStagingDetail(await rpc("detail",token,{id:activeTask}),activeTask);
           if(!cancelled&&epoch===generation.current)setDetail(v);
         } else if(activeTask) setDetail(null);
       } catch(e){
         if(!cancelled&&epoch===generation.current){
-          setSnapshot(null);setDetail(null);setConnection(e instanceof Error?e.message:"Gemeinsamer Stand nicht erreichbar.");
+          setSnapshot(null);setDetail(null);setDeviceDenied(e instanceof AkunyaDeviceDenied);setConnection(e instanceof Error?e.message:"Gemeinsamer Stand nicht erreichbar.");
         }
       } finally{running=false;}
     }
@@ -156,6 +156,20 @@ export function useCanonicalAkunya(config:AkunyaStagingConfig){
   function open(id:string|null){
     if(activeTask===id)return;
     setDetail(null);setActiveTask(id);
+  }
+  async function enroll(code:string):Promise<boolean>{
+    if(!config.enrollment||device===undefined||snapshot||(device!==null&&!deviceDenied)||!start())return false;
+    try{
+      const paired=await completeAkunyaEnrollment(
+        code,invite=>rpc("pair",invite),async token=>parseAkunyaStagingSnapshot(await rpc("load",token)),
+        token=>localStorage.setItem(deviceStore,token),
+      );
+      setDevice(paired.device);setSnapshot(paired.snapshot);setDetail(null);setConnection("");setDeviceDenied(false);
+      return true;
+    }catch{
+      setNotice("Gerätefreigabe nicht bestätigt. Möglicherweise ist sie abgelaufen oder wurde bereits verwendet.");
+      return false;
+    }finally{end();}
   }
   async function mutate(action:CanonicalRpcAction,args:RpcArgs):Promise<boolean>{
     if(!device||!snapshot||connection||!start())return false;
@@ -179,5 +193,5 @@ export function useCanonicalAkunya(config:AkunyaStagingConfig){
     }finally{end();}
   }
   function backup(){try{downloadExistingLocalStand();}catch{setNotice("Die vorhandenen Browser-Daten konnten nicht gesichert werden.");}}
-  return {mode:device===undefined?"checking":device===null?"unconnected":"connected",snapshot,activeTask,detail,busy,connection,notice,open,mutate,backup};
+  return {mode:device===undefined?"checking":device===null?"unconnected":"connected",snapshot,activeTask,detail,busy,connection,notice,open,mutate,backup,enroll,deviceDenied};
 }

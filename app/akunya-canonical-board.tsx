@@ -3,6 +3,7 @@
 import {useEffect,useRef,useState,type ComponentType,type CSSProperties,type ReactNode} from "react";
 import {useCanonicalAkunya,type AkunyaStagingConfig,type CanonicalDetail,type OverviewTask} from "./akunya-canonical-sync";
 import type {CanonicalState} from "./akunya-canonical-contract";
+import type {AkunyaInvitation} from "./akunya-invitation";
 
 const layers=["Gesammelt","Freigegeben","In Bearbeitung","Zur Kontrolle","Fertiggestellt"];
 export const canonicalStage:Record<CanonicalState,number>={collected:0,preparing:0,approval:0,released:1,working:2,changes:2,review:3,done:4};
@@ -26,7 +27,7 @@ export function buildCanonicalOrder(tasks:OverviewTask[],source:OverviewTask,tar
   return {project_code:source.projectCode,state:source.state,ids,versions:Object.fromEntries(group.map(t=>[t.id,t.version]))};
 }
 
-type Props={config:AkunyaStagingConfig;initialTask:string|null;Styles:ComponentType;
+type Props={config:AkunyaStagingConfig;initialTask:string|null;invitation:AkunyaInvitation;onInvitationUsed:()=>void;Styles:ComponentType;
   Icon:ComponentType<{id:string}>;Bubble:ComponentType<{taskId:string;count:number;onClick:()=>void}>;
   themeVars:(project:string)=>CSSProperties;builtInVisual:(task:OverviewTask)=>ReactNode;
 };
@@ -44,7 +45,7 @@ function TaskVisual({detail,children}:{detail:CanonicalDetail|null;children:Reac
   </div>;
 }
 
-export function CanonicalAkunyaBoard({config,initialTask,Styles,Icon,Bubble,themeVars,builtInVisual}:Props){
+export function CanonicalAkunyaBoard({config,initialTask,invitation,onInvitationUsed,Styles,Icon,Bubble,themeVars,builtInVisual}:Props){
   const sync=useCanonicalAkunya(config);
   const [project,setProject]=useState("");
   const [view,setView]=useState<"pipeline"|"review"|"done">("pipeline");
@@ -63,6 +64,12 @@ export function CanonicalAkunyaBoard({config,initialTask,Styles,Icon,Bubble,them
   const detail=selected&&sync.detail?.id===selected.id?sync.detail:null;
   const role=sync.snapshot?.role;
   const online=!!sync.snapshot&&!sync.connection;
+  const showEnrollment=config.enrollment&&invitation.kind==="valid"&&!online&&(sync.mode==="unconnected"||sync.deviceDenied);
+  async function activate(){
+    if(!showEnrollment||invitation.kind!=="valid")return;
+    try{await sync.enroll(invitation.code);}
+    finally{onInvitationUsed();}
+  }
   const canChange=online&&!sync.busy;
   const writeable=canChange&&!!detail;
   const visibleLanes=layers.slice(0,4).map((_,i)=>shortlist.filter(t=>canonicalStage[t.state]===i));
@@ -136,7 +143,7 @@ export function CanonicalAkunyaBoard({config,initialTask,Styles,Icon,Bubble,them
     {sync.notice&&<p className="device-alert" role="status">{sync.notice}</p>}
     {sync.connection&&<p className="team-notice" role="status">{sync.connection} Aktionen sind bis zur bestätigten Verbindung gesperrt.</p>}
     {!online&&<section className="canonical-connect" aria-label="Gemeinsamer Stand">
-      {sync.mode==="unconnected"?<p>Dieses Gerät ist nicht für den gemeinsamen Arbeitsstand eingerichtet. Es werden keine Aufgaben oder Kommentare geladen.</p>:<p role="status">{sync.connection?"Der gemeinsame Arbeitsstand wird erneut abgefragt.":"Gemeinsamer Arbeitsstand wird geprüft …"}</p>}
+      {showEnrollment?<><p>Gerät einmalig für Akunya freischalten. Du bleibst auf dieser Seite.</p><button type="button" className="canonical-primary" disabled={sync.busy} onClick={()=>void activate()}>{sync.busy?"Gerät wird geprüft …":"Gerät verbinden"}</button></>:invitation.kind==="invalid"?<p role="status">Diese Gerätefreigabe ist ungültig. Es werden keine Aufgaben oder Kommentare geladen.</p>:sync.mode==="unconnected"?<p>Dieses Gerät ist nicht für den gemeinsamen Arbeitsstand eingerichtet. Es werden keine Aufgaben oder Kommentare geladen.</p>:<p role="status">{sync.connection?"Der gemeinsame Arbeitsstand wird erneut abgefragt.":"Gemeinsamer Arbeitsstand wird geprüft …"}</p>}
     </section>}
     <details className="canonical-backup"><summary>Browser-Daten sichern</summary><p>Vorhandene Einträge aus der früheren Vorschau sichern, ohne sie hochzuladen oder zu verändern.</p><button type="button" onClick={sync.backup}>Lokalen Stand sichern</button></details>
     {online&&<>

@@ -3,6 +3,7 @@ import {useEffect,useState,useRef,type FormEvent} from "react";
 import { AkunyaDeviceControls, useAkunyaSync } from "./akunya-sync";
 import {CanonicalAkunyaBoard} from "./akunya-canonical-board";
 import {getAkunyaStagingConfig,isAkunyaStagingRequested,type OverviewTask} from "./akunya-canonical-sync";
+import {extractAkunyaInvitation,type AkunyaInvitation} from "./akunya-invitation";
 const url="https://mpxioziyoaswfjlfwihl.supabase.co", key="sb_publishable_vhz6QfjcQE-OybNBQp1sFg_S8CVUWwR";
 const priorities=[["urgent","Dringend"],["high","Hoch"],["normal","Normal"]] as const;
 type Priority=(typeof priorities)[number][0];
@@ -186,13 +187,25 @@ function pairedCardVisual(t:OverviewTask){
 }
 export default function Entry(){
  const [enabled,J]=useState(false);
- const [canonicalEntry,setCanonicalEntry]=useState<{task:string|null}|null>(null);
+ const [canonicalEntry,setCanonicalEntry]=useState<{task:string|null;invitation:AkunyaInvitation}|null>(null);
+ const entryProcessed=useRef(false);
  useEffect(()=>{
+   if(entryProcessed.current)return;
+   entryProcessed.current=true;
+   const incoming=extractAkunyaInvitation(location.pathname,location.search,location.hash);
+   let invitation=incoming.invitation;
+   if(incoming.cleanPath){
+     try{history.replaceState(history.state,"",incoming.cleanPath);}
+     catch{invitation={kind:"invalid"};}
+   }
    const params=new URLSearchParams(location.search);
-   if(canonicalStagingRequested){setCanonicalEntry({task:params.get("task")});return;}
-   J(params.get("team")==="1"||new URLSearchParams(location.hash.slice(1)).has("access_token"));
+   if(canonicalStagingRequested){
+     setCanonicalEntry({task:params.get("task"),invitation:canonicalStagingConfig?.enrollment?invitation:{kind:"none"}});
+     return;
+   }
+   J(params.get("team")==="1"||(!incoming.cleanPath&&new URLSearchParams(location.hash.slice(1)).has("access_token")));
  },[]);
- if(canonicalStagingConfig)return canonicalEntry?<CanonicalAkunyaBoard config={canonicalStagingConfig} initialTask={canonicalEntry.task} Styles={AkunyaBoardStyles} Icon={TaskTileIcon} Bubble={CommentBubble} themeVars={themeVars} builtInVisual={pairedCardVisual}/>:<main><p role="status">Gemeinsamer Arbeitsstand wird geprüft …</p></main>;
+ if(canonicalStagingConfig)return canonicalEntry?<CanonicalAkunyaBoard config={canonicalStagingConfig} initialTask={canonicalEntry.task} invitation={canonicalEntry.invitation} onInvitationUsed={()=>setCanonicalEntry(current=>current?{...current,invitation:{kind:"none"}}:current)} Styles={AkunyaBoardStyles} Icon={TaskTileIcon} Bubble={CommentBubble} themeVars={themeVars} builtInVisual={pairedCardVisual}/>:<main><p role="status">Gemeinsamer Arbeitsstand wird geprüft …</p></main>;
  if(canonicalStagingRequested)return <main><p role="status">Der gemeinsame Arbeitsstand ist in dieser Testumgebung nicht eingerichtet. Es werden keine Aufgaben geladen.</p></main>;
  return enabled?<PrivateBoard/>:<DemoBoard/>;
 }
