@@ -1,0 +1,183 @@
+"use client";
+
+import {useEffect,useRef,useState} from "react";
+import {parseCanonicalBoard,type CanonicalAction,type CanonicalTask} from "./akunya-canonical-contract";
+
+type Role="owner"|"it";
+export type AkunyaStagingConfig={url:string;key:string};
+// Existing passwordless grant on the preview origin; the production origin is never queried by this hook.
+const deviceStore="aknuya-shared-device-v1";
+const credential=/^[a-f0-9]{64}$/;
+
+export function isAkunyaStagingRequested(){
+  return process.env.NEXT_PUBLIC_AKUNYA_CANONICAL_STAGING==="1" && (process.env.NEXT_PUBLIC_VERCEL_ENV==="preview" || process.env.NODE_ENV==="development");
+}
+export function getAkunyaStagingConfig():AkunyaStagingConfig|null {
+  if(!isAkunyaStagingRequested())return null;
+  const url=process.env.NEXT_PUBLIC_AKUNYA_CANONICAL_STAGING_SUPABASE_URL??"",key=process.env.NEXT_PUBLIC_AKUNYA_CANONICAL_STAGING_SUPABASE_KEY??"";
+  try{
+    const origin=new URL(url);
+    if(origin.origin!==url||origin.protocol!=="https:"||!origin.hostname.endsWith(".supabase.co")||origin.hostname==="mpxioziyoaswfjlfwihl.supabase.co"||!key.startsWith("sb_publishable_"))return null;
+    return {url,key};
+  }catch{return null;}
+}
+
+export type OverviewTask=CanonicalTask&{area:string;position:number;reviewAt:string|null};
+type Snapshot={role:Role;projects:{code:string;name:string}[];tasks:OverviewTask[]};
+type Visual={before:string|null;after:string|null;addition:string;url:string|null};
+type Event={id:string;kind:string;body:string;actorRole:string;createdAt:string};
+export type CanonicalDetail={id:string;brief:string;acceptance:string;visual:Visual|null;events:Event[];wireActions:string[]};
+
+function recordOf(v:unknown):Record<string,unknown>{
+  if(!v||typeof v!=="object"||Array.isArray(v))throw Error("Der gemeinsame Akunya-Stand ist nicht lesbar.");
+  return v as Record<string,unknown>;
+}
+function txt(v:unknown){return typeof v==="string"?v:"";}
+function arr(v:unknown):unknown[]{if(!Array.isArray(v))throw Error("Ungültige Akunya-Liste.");return v;}
+function position(v:unknown){return typeof v==="number"&&Number.isSafeInteger(v)&&v>=0?v:Number.MAX_SAFE_INTEGER;}
+function roleOf(v:unknown):Role{
+  if(v!=="owner"&&v!=="it")throw Error("Das Gerät ist nicht für diesen Arbeitsstand zugelassen.");
+  return v;
+}
+function presentationActions(role:Role,state:unknown,value:unknown):CanonicalAction[]{
+  const raw=Array.isArray(value)?value:[];
+  const result:CanonicalAction[]=[];
+  if(raw.includes("comment"))result.push("comment");
+  if(role==="it"&&raw.includes("working")&&(state==="released"||state==="changes"))result.push("start");
+  if(role==="it"&&raw.includes("review")&&state==="working")result.push("requestReview");
+  if(role==="owner"&&state==="review"&&raw.includes("done"))result.push("accept");
+  if(role==="owner"&&state==="review"&&raw.includes("changes"))result.push("requestChanges");
+  return result;
+}
+export function parseAkunyaStagingSnapshot(v:unknown):Snapshot{
+  const data=recordOf(v),role=roleOf(data.role),rows=arr(data.tasks).map(recordOf);
+  const validated=parseCanonicalBoard({schema:"akunya.canonical-board.v1",projects:data.projects,tasks:rows.map(r=>({
+    id:r.id,taskNo:r.task_no,projectCode:r.project_code,title:r.title,state:r.state,priority:r.priority,
+    role,version:r.version,commentCount:r.comment_count,actions:presentationActions(role,r.state,r.actions),
+  }))});
+  return {role,projects:validated.projects,tasks:validated.tasks.map((task,index)=>({...task,area:txt(rows[index].area),position:position(rows[index].position),reviewAt:txt(rows[index].review_at)||null}))};
+}
+export function parseAkunyaStagingDetail(v:unknown,expectedId:string):CanonicalDetail{
+  const data=recordOf(v),row=recordOf(data.task);
+  if(row.id!==expectedId)throw Error("Der Server hat nicht die ausgewählte Aufgabe zurückgegeben.");
+  const safeImg=(value:unknown)=>typeof value==="string"&&value.length<=3000000&&/^[A-Za-z0-9+/]+={0,2}$/.test(value)?value:null;
+  let visual:Visual|null=null;
+  if(data.visual){
+    const image=recordOf(data.visual),candidate=txt(image.reference_url);
+    let url:string|null=null;
+    try{const u=new URL(candidate);if(u.protocol==="https:"&&!u.username&&!u.password)url=u.href;}catch{}
+    visual={before:safeImg(image.before_png),after:safeImg(image.after_png),addition:txt(image.addition),url};
+  }
+  const seen=new Set<string>();
+  const events=arr(data.events).map(recordOf).map(e=>{
+    const id=typeof e.id==="number"&&Number.isSafeInteger(e.id)?String(e.id):txt(e.id);
+    if(!id||seen.has(id))throw Error("Kommentar konnte nicht eindeutig zugeordnet werden.");
+    seen.add(id);
+    return {id,kind:txt(e.event_kind),body:txt(e.body),actorRole:txt(e.actor_role),createdAt:txt(e.created_at)};
+  });
+  return {id:expectedId,brief:txt(row.brief),acceptance:txt(row.acceptance),visual,events,wireActions:Array.isArray(row.actions)?row.actions.filter((a):a is string=>typeof a==="string"):[]};
+}
+
+export function downloadExistingLocalStand(){
+  const data:Record<string,unknown>={};
+  for(const name of ["aknuya-preview-work-v1","aknuya-preview-priorities-v1","aknuya-preview-order-v1"]){
+    const saved=localStorage.getItem(name);
+    if(saved!==null)data[name]=JSON.parse(saved);
+  }
+  const href=URL.createObjectURL(new Blob([JSON.stringify({format:"akunya-local-v1",exportedAt:new Date().toISOString(),data},null,2)],{type:"application/json"}));
+  const a=document.createElement("a");a.href=href;a.download="akunya-lokaler-stand.json";a.click();setTimeout(()=>URL.revokeObjectURL(href),0);
+}
+
+type RpcArgs=Record<string,unknown>;
+type CanonicalRpcAction="state"|"review"|"requestChanges"|"comment"|"priority"|"order";
+
+export function useCanonicalAkunya(config:AkunyaStagingConfig){
+  const [device,setDevice]=useState<string|null|undefined>(undefined);
+  const [snapshot,setSnapshot]=useState<Snapshot|null>(null);
+  const [activeTask,setActiveTask]=useState<string|null>(null);
+  const [detail,setDetail]=useState<CanonicalDetail|null>(null);
+  const [busy,setBusy]=useState(false);
+  const [connection,setConnection]=useState("");
+  const [notice,setNotice]=useState("");
+  const generation=useRef(0),inFlight=useRef(false),pending=useRef<{fingerprint:string;id:string}|null>(null);
+
+  async function rpc(action:string,code:string,args:RpcArgs={}):Promise<unknown>{
+    const result=await fetch(config.url+"/rest/v1/rpc/akunya_canonical_v2",{
+      method:"POST",headers:{apikey:config.key,"Content-Type":"application/json"},
+      credentials:"omit",cache:"no-store",signal:AbortSignal.timeout(10000),
+      body:JSON.stringify({p_action:action,p_code:code,p_args:args}),
+    });
+    if(!result.ok){
+      if(result.status===401||result.status===403)throw Error("Dieses Gerät hat keinen Zugriff auf den gemeinsamen Stand.");
+      throw Error("Akunya konnte die Änderung oder Abfrage nicht bestätigen.");
+    }
+    return result.json();
+  }
+  useEffect(()=>{
+    try{const saved=localStorage.getItem(deviceStore);setDevice(saved&&credential.test(saved)?saved:null);}
+    catch{setDevice(null);}
+  },[]);
+  useEffect(()=>{
+    if(!device)return;
+    const token=device;
+    let cancelled=false,running=false;
+    async function refresh(){
+      if(running||cancelled||inFlight.current)return;
+      running=true;
+      const epoch=generation.current;
+      try{
+        const next=parseAkunyaStagingSnapshot(await rpc("load",token));
+        if(cancelled||epoch!==generation.current)return;
+        setSnapshot(next);setConnection("");
+        if(activeTask&&next.tasks.some(t=>t.id===activeTask)){
+          const v=parseAkunyaStagingDetail(await rpc("detail",token,{id:activeTask}),activeTask);
+          if(!cancelled&&epoch===generation.current)setDetail(v);
+        } else if(activeTask) setDetail(null);
+      } catch(e){
+        if(!cancelled&&epoch===generation.current){
+          setSnapshot(null);setDetail(null);setConnection(e instanceof Error?e.message:"Gemeinsamer Stand nicht erreichbar.");
+        }
+      } finally{running=false;}
+    }
+    void refresh();
+    const timer=setInterval(()=>{if(document.visibilityState==="visible")void refresh();},8000);
+    const visible=()=>{if(document.visibilityState==="visible")void refresh();};
+    document.addEventListener("visibilitychange",visible);
+    return ()=>{cancelled=true;clearInterval(timer);document.removeEventListener("visibilitychange",visible);};
+    // The staging configuration is fixed for the deployment.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[device,activeTask,config.url,config.key]);
+
+  function start(){
+    if(inFlight.current)return false;
+    inFlight.current=true;generation.current++;setBusy(true);setNotice("");return true;
+  }
+  function end(){inFlight.current=false;setBusy(false);}
+  function open(id:string|null){
+    if(activeTask===id)return;
+    setDetail(null);setActiveTask(id);
+  }
+  async function mutate(action:CanonicalRpcAction,args:RpcArgs):Promise<boolean>{
+    if(!device||!snapshot||connection||!start())return false;
+    let confirmed=false;
+    try{
+      const fingerprint=JSON.stringify([action,args]);
+      const mutation_id=pending.current?.fingerprint===fingerprint?pending.current.id:crypto.randomUUID();
+      pending.current={fingerprint,id:mutation_id};
+      const response=recordOf(await rpc(action,device,{...args,mutation_id}));
+      if(response.ok!==true)throw Error("Der Server hat die Änderung nicht bestätigt.");
+      confirmed=true;pending.current=null;
+      const next=parseAkunyaStagingSnapshot(await rpc("load",device));
+      setSnapshot(next);setConnection("");
+      if(activeTask&&next.tasks.some(t=>t.id===activeTask))setDetail(parseAkunyaStagingDetail(await rpc("detail",device,{id:activeTask}),activeTask));
+      else setDetail(null);
+      return true;
+    }catch{
+      setSnapshot(null);setDetail(null);
+      setConnection(confirmed?"Gespeichert, aber der neue gemeinsame Stand ist noch nicht geladen.":"Änderung nicht bestätigt. Erst den gemeinsamen Stand prüfen.");
+      return confirmed;
+    }finally{end();}
+  }
+  function backup(){try{downloadExistingLocalStand();}catch{setNotice("Die vorhandenen Browser-Daten konnten nicht gesichert werden.");}}
+  return {mode:device===undefined?"checking":device===null?"unconnected":"connected",snapshot,activeTask,detail,busy,connection,notice,open,mutate,backup};
+}
