@@ -5,24 +5,51 @@ import {completeAkunyaEnrollment,makeAkunyaRpcRequest} from "./akunya-invitation
 import {parseCanonicalBoard,type CanonicalAction,type CanonicalTask} from "./akunya-canonical-contract";
 
 type Role="owner"|"it";
-export type AkunyaStagingConfig={url:string;key:string;enrollment:boolean};
+export type AkunyaCanonicalConfig={url:string;key:string;enrollment:boolean;mode:"preview"|"production"};
 class AkunyaDeviceDenied extends Error {}
-// New canonical credentials never enter the legacy slot; a legacy grant may be read only for existing staged mappings.
+// New canonical credentials never enter the legacy slot. A legacy grant may
+// only be read for previously provisioned QA mappings, and never on live.
 const deviceStore="akunya-canonical-device-v2";
 const legacyDeviceStore="aknuya-shared-device-v1";
 const credential=/^[a-f0-9]{64}$/;
+const prodAppOrigin="https://aknuya.vercel.app";
+const prodDataOrigin="https://mpxioziyoaswfjlfwihl.supabase.co";
+const qaDataOrigin="https://ityggcoxpmtadvktrxow.supabase.co";
+const publishableKey=/^sb_publishable_[A-Za-z0-9_-]{20,200}$/;
+export type AkunyaBoot={kind:"legacy"}|{kind:"paused"}|{kind:"unavailable"}|{kind:"canonical";config:AkunyaCanonicalConfig};
+type AkunyaEnv={origin:string;target?:string;nodeEnv?:string;prodMode?:string;prodUrl?:string;prodKey?:string;prodEnrollment?:string;
+  qaEnabled?:string;qaUrl?:string;qaKey?:string;qaEnrollment?:string};
 
-export function isAkunyaStagingRequested(){
-  return process.env.NEXT_PUBLIC_AKUNYA_CANONICAL_STAGING==="1" && (process.env.NEXT_PUBLIC_VERCEL_ENV==="preview" || process.env.NODE_ENV==="development");
+export function resolveAkunyaBoot(e:AkunyaEnv):AkunyaBoot {
+  const productionRequested=!!e.prodMode&&e.prodMode!=="off";
+  if(e.target==="production"){
+    if(!productionRequested)return {kind:"legacy"};
+    if(e.origin!==prodAppOrigin)return {kind:"unavailable"};
+    // Pause is a fail-closed operational state, never a return to a second store.
+    if(e.prodMode==="paused")return {kind:"paused"};
+    if(e.prodMode!=="active"||e.prodUrl!==prodDataOrigin||!publishableKey.test(e.prodKey??""))return {kind:"unavailable"};
+    return {kind:"canonical",config:{url:prodDataOrigin,key:e.prodKey!,enrollment:e.prodEnrollment==="1",mode:"production"}};
+  }
+  // A production flag cannot open live data from a PR, fork or local build.
+  if(productionRequested)return {kind:"unavailable"};
+  if(e.qaEnabled!=="1")return {kind:"legacy"};
+  if(e.target!=="preview"&&e.nodeEnv!=="development")return {kind:"unavailable"};
+  if(e.origin===prodAppOrigin||e.qaUrl!==qaDataOrigin||!publishableKey.test(e.qaKey??""))return {kind:"unavailable"};
+  return {kind:"canonical",config:{url:qaDataOrigin,key:e.qaKey!,enrollment:e.qaEnrollment==="1",mode:"preview"}};
 }
-export function getAkunyaStagingConfig():AkunyaStagingConfig|null {
-  if(!isAkunyaStagingRequested())return null;
-  const url=process.env.NEXT_PUBLIC_AKUNYA_CANONICAL_STAGING_SUPABASE_URL??"",key=process.env.NEXT_PUBLIC_AKUNYA_CANONICAL_STAGING_SUPABASE_KEY??"";
-  try{
-    const origin=new URL(url);
-    if(origin.origin!==url||origin.protocol!=="https:"||!origin.hostname.endsWith(".supabase.co")||origin.hostname==="mpxioziyoaswfjlfwihl.supabase.co"||!key.startsWith("sb_publishable_"))return null;
-    return {url,key,enrollment:process.env.NEXT_PUBLIC_AKUNYA_ENROLLMENT_STAGING==="1"};
-  }catch{return null;}
+
+export function readAkunyaBoot(origin:string):AkunyaBoot {
+  return resolveAkunyaBoot({
+    origin,target:process.env.NEXT_PUBLIC_VERCEL_ENV,nodeEnv:process.env.NODE_ENV,
+    prodMode:process.env.NEXT_PUBLIC_AKUNYA_CANONICAL_PRODUCTION_MODE,
+    prodUrl:process.env.NEXT_PUBLIC_AKUNYA_CANONICAL_PRODUCTION_SUPABASE_URL,
+    prodKey:process.env.NEXT_PUBLIC_AKUNYA_CANONICAL_PRODUCTION_SUPABASE_KEY,
+    prodEnrollment:process.env.NEXT_PUBLIC_AKUNYA_ENROLLMENT_PRODUCTION,
+    qaEnabled:process.env.NEXT_PUBLIC_AKUNYA_CANONICAL_STAGING,
+    qaUrl:process.env.NEXT_PUBLIC_AKUNYA_CANONICAL_STAGING_SUPABASE_URL,
+    qaKey:process.env.NEXT_PUBLIC_AKUNYA_CANONICAL_STAGING_SUPABASE_KEY,
+    qaEnrollment:process.env.NEXT_PUBLIC_AKUNYA_ENROLLMENT_STAGING,
+  });
 }
 
 export type OverviewTask=CanonicalTask&{area:string;position:number;reviewAt:string|null};
@@ -94,7 +121,7 @@ export function downloadExistingLocalStand(){
 type RpcArgs=Record<string,unknown>;
 type CanonicalRpcAction="state"|"review"|"requestChanges"|"comment"|"priority"|"order";
 
-export function useCanonicalAkunya(config:AkunyaStagingConfig){
+export function useCanonicalAkunya(config:AkunyaCanonicalConfig){
   const [device,setDevice]=useState<string|null|undefined>(undefined);
   const [snapshot,setSnapshot]=useState<Snapshot|null>(null);
   const [activeTask,setActiveTask]=useState<string|null>(null);
@@ -115,9 +142,9 @@ export function useCanonicalAkunya(config:AkunyaStagingConfig){
     return result.json();
   }
   useEffect(()=>{
-    try{const saved=localStorage.getItem(deviceStore)??localStorage.getItem(legacyDeviceStore);setDevice(saved&&credential.test(saved)?saved:null);}
+    try{const saved=localStorage.getItem(deviceStore)??(config.mode==="preview"?localStorage.getItem(legacyDeviceStore):null);setDevice(saved&&credential.test(saved)?saved:null);}
     catch{setDevice(null);}
-  },[]);
+  },[config.mode]);
   useEffect(()=>{
     if(!device)return;
     const token=device;
@@ -145,7 +172,7 @@ export function useCanonicalAkunya(config:AkunyaStagingConfig){
     const visible=()=>{if(document.visibilityState==="visible")void refresh();};
     document.addEventListener("visibilitychange",visible);
     return ()=>{cancelled=true;clearInterval(timer);document.removeEventListener("visibilitychange",visible);};
-    // The staging configuration is fixed for the deployment.
+    // Canonical configuration is fixed once the entry guards have passed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[device,activeTask,config.url,config.key]);
 

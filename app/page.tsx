@@ -2,7 +2,7 @@
 import {useEffect,useState,useRef,type FormEvent} from "react";
 import { AkunyaDeviceControls, useAkunyaSync } from "./akunya-sync";
 import {CanonicalAkunyaBoard} from "./akunya-canonical-board";
-import {getAkunyaStagingConfig,isAkunyaStagingRequested,type OverviewTask} from "./akunya-canonical-sync";
+import {readAkunyaBoot,type AkunyaBoot,type OverviewTask} from "./akunya-canonical-sync";
 import {extractAkunyaInvitation,type AkunyaInvitation} from "./akunya-invitation";
 const url="https://mpxioziyoaswfjlfwihl.supabase.co", key="sb_publishable_vhz6QfjcQE-OybNBQp1sFg_S8CVUWwR";
 const priorities=[["urgent","Dringend"],["high","Hoch"],["normal","Normal"]] as const;
@@ -175,8 +175,6 @@ function ProfitScreenshot({data,wide=false}:{data:string;wide?:boolean}){
  </svg>
 }
 const demoProjects=["Alle Projekte","CM","Inspire Gold","Inspire Flex","HCO · Halal Community","Pocket Muslim","CRM","ZK-Check"];
-const canonicalStagingConfig=getAkunyaStagingConfig();
-const canonicalStagingRequested=isAkunyaStagingRequested();
 function pairedCardVisual(t:OverviewTask){
  if(t.taskNo==="CRM-006")return <VehicleTemplatePreview/>;
  if(t.taskNo==="IG-003"||t.taskNo==="HCO-002"){
@@ -186,8 +184,7 @@ function pairedCardVisual(t:OverviewTask){
  return null;
 }
 export default function Entry(){
- const [enabled,J]=useState(false);
- const [canonicalEntry,setCanonicalEntry]=useState<{task:string|null;invitation:AkunyaInvitation}|null>(null);
+ const [entry,setEntry]=useState<{boot:AkunyaBoot;task:string|null;invitation:AkunyaInvitation;legacyTeam:boolean}|null>(null);
  const entryProcessed=useRef(false);
  useEffect(()=>{
    if(entryProcessed.current)return;
@@ -198,16 +195,18 @@ export default function Entry(){
      try{history.replaceState(history.state,"",incoming.cleanPath);}
      catch{invitation={kind:"invalid"};}
    }
-   const params=new URLSearchParams(location.search);
-   if(canonicalStagingRequested){
-     setCanonicalEntry({task:params.get("task"),invitation:canonicalStagingConfig?.enrollment?invitation:{kind:"none"}});
-     return;
-   }
-   J(params.get("team")==="1"||(!incoming.cleanPath&&new URLSearchParams(location.hash.slice(1)).has("access_token")));
+   const params=new URLSearchParams(location.search),boot=readAkunyaBoot(location.origin);
+   setEntry({
+     boot,task:params.get("task"),
+     invitation:boot.kind==="canonical"&&boot.config.enrollment?invitation:{kind:"none"},
+     legacyTeam:boot.kind==="legacy"&&(params.get("team")==="1"||(!incoming.cleanPath&&new URLSearchParams(location.hash.slice(1)).has("access_token"))),
+   });
  },[]);
- if(canonicalStagingConfig)return canonicalEntry?<CanonicalAkunyaBoard config={canonicalStagingConfig} initialTask={canonicalEntry.task} invitation={canonicalEntry.invitation} onInvitationUsed={()=>setCanonicalEntry(current=>current?{...current,invitation:{kind:"none"}}:current)} Styles={AkunyaBoardStyles} Icon={TaskTileIcon} Bubble={CommentBubble} themeVars={themeVars} builtInVisual={pairedCardVisual}/>:<main><p role="status">Gemeinsamer Arbeitsstand wird geprüft …</p></main>;
- if(canonicalStagingRequested)return <main><p role="status">Der gemeinsame Arbeitsstand ist in dieser Testumgebung nicht eingerichtet. Es werden keine Aufgaben geladen.</p></main>;
- return enabled?<PrivateBoard/>:<DemoBoard/>;
+ if(!entry)return <main><p role="status">Arbeitsstand wird geprüft …</p></main>;
+ if(entry.boot.kind==="canonical")return <CanonicalAkunyaBoard config={entry.boot.config} initialTask={entry.task} invitation={entry.invitation} onInvitationUsed={()=>setEntry(current=>current?{...current,invitation:{kind:"none"}}:current)} Styles={AkunyaBoardStyles} Icon={TaskTileIcon} Bubble={CommentBubble} themeVars={themeVars} builtInVisual={pairedCardVisual}/>;
+ if(entry.boot.kind==="paused")return <main><p role="status">Der gemeinsame Akunya-Stand ist pausiert. Es werden keine Aufgaben geladen oder Änderungen gespeichert.</p></main>;
+ if(entry.boot.kind==="unavailable")return <main><p role="status">Der gemeinsame Akunya-Stand ist hier nicht verfügbar. Es werden keine Aufgaben oder Kommentare geladen.</p></main>;
+ return entry.legacyTeam?<PrivateBoard/>:<DemoBoard/>;
 }
 const akunyaPalette={
  sunflower:["#FFB923","#FFD54A","#FFF1A8"],

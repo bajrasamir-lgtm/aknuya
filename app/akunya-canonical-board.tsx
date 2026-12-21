@@ -1,7 +1,7 @@
 "use client";
 
 import {useEffect,useRef,useState,type ComponentType,type CSSProperties,type ReactNode} from "react";
-import {useCanonicalAkunya,type AkunyaStagingConfig,type CanonicalDetail,type OverviewTask} from "./akunya-canonical-sync";
+import {useCanonicalAkunya,type AkunyaCanonicalConfig,type CanonicalDetail,type OverviewTask} from "./akunya-canonical-sync";
 import type {CanonicalState} from "./akunya-canonical-contract";
 import type {AkunyaInvitation} from "./akunya-invitation";
 
@@ -27,7 +27,7 @@ export function buildCanonicalOrder(tasks:OverviewTask[],source:OverviewTask,tar
   return {project_code:source.projectCode,state:source.state,ids,versions:Object.fromEntries(group.map(t=>[t.id,t.version]))};
 }
 
-type Props={config:AkunyaStagingConfig;initialTask:string|null;invitation:AkunyaInvitation;onInvitationUsed:()=>void;Styles:ComponentType;
+type Props={config:AkunyaCanonicalConfig;initialTask:string|null;invitation:AkunyaInvitation;onInvitationUsed:()=>void;Styles:ComponentType;
   Icon:ComponentType<{id:string}>;Bubble:ComponentType<{taskId:string;count:number;onClick:()=>void}>;
   themeVars:(project:string)=>CSSProperties;builtInVisual:(task:OverviewTask)=>ReactNode;
 };
