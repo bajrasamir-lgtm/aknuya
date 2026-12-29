@@ -358,7 +358,10 @@ function DemoBoard(){
  function laneOrder(stage:number,orders=manualOrder){
    const ids=byPriority.filter(t=>(taskStates[t.id]||0)===stage).map(t=>t.id);
    const pinned=(orders[stage]||[]).filter(id=>ids.includes(id));
-   const ordered=[...pinned,...ids.filter(id=>!pinned.includes(id))];
+   const unpinned=ids.filter(id=>!pinned.includes(id));
+   // Neue freigegebene Aufgaben dürfen hinter einer älteren gespeicherten Sortierung nicht verschwinden.
+   const fresh=stage===1&&pinned.length?unpinned.filter(id=>cards.some(c=>c.id===id&&isNew(c.publishedAt))):[];
+   const ordered=[...fresh,...pinned,...unpinned.filter(id=>!fresh.includes(id))];
    if(stage===1&&!pinned.includes("CM-001")&&ordered.includes("CM-001")){ordered.splice(ordered.indexOf("CM-001"),1);ordered.splice(2,0,"CM-001");}
    if(stage===3)ordered.sort((a,b)=>reviewSortTime(b)-reviewSortTime(a));
    return ordered;
@@ -394,6 +397,8 @@ function DemoBoard(){
  const pipelineIds=Array.from({length:Math.max(...lanes.map(lane=>lane.length))},(_,row)=>lanes.flatMap(lane=>lane[row]?[lane[row].id]:[])).flat();
  const totalPipeline=pipelineIds.length;
  const pageIds=new Set(pipelineExpanded?pipelineIds:pipelineIds.slice(0,pageSize));
+ // Die über einen Aufgabenlink geöffnete Karte bleibt auch bei gespeicherter Reihenfolge sichtbar.
+ if(pipelineIds.includes(selected))pageIds.add(selected);
  const noteTime=()=>new Date().toLocaleString("de-DE");
  function archiveInfo(id:string){const log=local?localArchive[id]:undefined;const submitted=log?.submitted?archiveStampText(log.submitted):demoChecks[id]?(local?"Zeitpunkt: ":"IT · ")+prettyTime(demoChecks[id]):null;return {done:archiveStampText(log?.done),checked:archiveStampText(log?.checked),submitted,confirmed:log?.confirmed?archiveStampText(log.confirmed):null};}
  const count=(p:string)=>cards.filter(t=>(p==="Alle Projekte"||t.project===p)&&(taskStates[t.id]||0)<4).length;
