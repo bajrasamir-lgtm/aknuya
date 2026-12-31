@@ -3,6 +3,7 @@
 import {useEffect,useRef,useState,type ComponentType,type CSSProperties,type ReactNode} from "react";
 import {useCanonicalAkunya,type AkunyaCanonicalConfig,type CanonicalDetail,type OverviewTask} from "./akunya-canonical-sync";
 import type {CanonicalState} from "./akunya-canonical-contract";
+import {blankInboxRead,normalizeInboxRead,initializeInboxRead,markInboxRead,inboxItems,inboxKey,isIncoming,type InboxItem,type InboxReadState} from "./akunya-comment-inbox";
 import type {AkunyaInvitation} from "./akunya-invitation";
 
 const layers=["Gesammelt","Freigegeben","In Bearbeitung","Zur Kontrolle","Erledigt"];
@@ -45,7 +46,7 @@ function TaskVisual({detail,children}:{detail:CanonicalDetail|null;children:Reac
   </div>;
 }
 
-export function CanonicalAkunyaBoard({config,initialTask,invitation,onInvitationUsed,Styles,Icon,Bubble,themeVars,builtInVisual,publishedAt}:Props){
+export function CanonicalAkunyaBoard({config,initialTask,invitation,onInvitationUsed,Styles,Icon,themeVars,builtInVisual,publishedAt}:Props){
   const sync=useCanonicalAkunya(config);
   const [project,setProject]=useState("");
   const [view,setView]=useState<"pipeline"|"review"|"done">("pipeline");
@@ -69,6 +70,57 @@ export function CanonicalAkunyaBoard({config,initialTask,invitation,onInvitation
   const selected=picked?filter.find(t=>t.id===picked)??(stayOnDone===picked?shortlist.find(t=>t.id===picked)??null:null):initialTask&&!targetResolved?null:filter[0]??null;
   const detail=selected&&sync.detail?.id===selected.id?sync.detail:null;
   const role=sync.snapshot?.role;
+  const [inboxOpen,setInboxOpen]=useState(false);
+  const [readStatus,setReadStatus]=useState<{key:string;state:InboxReadState}|null>(null);
+  const [readError,setReadError]=useState(false);
+  const [focusedComment,setFocusedComment]=useState<string|null>(null);
+  const inboxStorage=role?"akunya-inbox-read-v1:"+config.mode+":"+role:null;
+  useEffect(()=>{
+    if(!inboxStorage)return;
+    function loadRead(){
+      try{setReadStatus({key:inboxStorage!,state:normalizeInboxRead(JSON.parse(localStorage.getItem(inboxStorage!)??"null"))});setReadError(false);}
+      catch{setReadStatus({key:inboxStorage!,state:blankInboxRead()});setReadError(true);}
+    }
+    loadRead();
+    const listener=(e:StorageEvent)=>{if(e.key===inboxStorage)loadRead();};
+    window.addEventListener("storage",listener);return ()=>window.removeEventListener("storage",listener);
+  },[inboxStorage]);
+  function saveRead(state:InboxReadState){
+    if(!inboxStorage)return;
+    // Merge other tabs; never revive an already handled ID.
+    let merged=state;
+    try{
+      const old=normalizeInboxRead(JSON.parse(localStorage.getItem(inboxStorage)??"null"));
+      merged={seen:[...new Set([...state.seen,...old.seen])],initialized:[...new Set([...state.initialized,...old.initialized])]};
+      localStorage.setItem(inboxStorage,JSON.stringify(merged));setReadError(false);
+    }catch{setReadError(true);}
+    setReadStatus({key:inboxStorage,state:merged});
+  }
+  const readReady=!!inboxStorage&&readStatus?.key===inboxStorage;
+  const initialized=role&&readReady?initializeInboxRead(readStatus!.state,sync.commentThreads,role):null;
+  useEffect(()=>{
+    if(initialized&&readStatus?.state!==initialized)saveRead(initialized);
+    // Only new confirmed threads need a baseline.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[initialized,readStatus?.state,inboxStorage]);
+  const unread=role&&initialized?inboxItems(sync.commentThreads,role,initialized):[];
+  const unreadByTask=new Map<string,number>();
+  unread.forEach(n=>unreadByTask.set(n.taskId,(unreadByTask.get(n.taskId)??0)+1));
+  const unreadKeys=new Set(unread.map(n=>n.key));
+  const unreadCount=(id:string)=>unreadByTask.get(id)??0;
+  const inboxIncomplete=!readReady||sync.commentFeedPending||sync.commentFeedError;
+  function markRead(keys:string[]){
+    if(initialized&&keys.length)saveRead(markInboxRead(initialized,keys));
+  }
+  function openInboxItem(item:InboxItem){
+    const t=tasks.find(t=>t.id===item.taskId);if(!t)return;
+    setTargetResolved(true);setProject(t.projectCode);setView(t.state==="done"?"done":t.state==="review"?"review":"pipeline");
+    setStayOnDone(null);setArchiveExpanded(true);pick(t.id);setJump(t.id);setFocusedComment(item.key);setInboxOpen(false);
+  }
+  function markAndNext(item:InboxItem){
+    markRead([item.key]);const next=unread.find(e=>e.key!==item.key);
+    if(next)openInboxItem(next);else{setFocusedComment(null);setInboxOpen(true);}
+  }
   const online=!!sync.snapshot&&!sync.connection;
   const showEnrollment=config.enrollment&&invitation.kind==="valid"&&!online&&(sync.mode==="unconnected"||sync.deviceDenied);
   async function activate(){
@@ -100,12 +152,14 @@ export function CanonicalAkunyaBoard({config,initialTask,invitation,onInvitation
     const frame=requestAnimationFrame(()=>{
       const target=commentSection.current;
       if(!target||target.dataset.taskId!==jump)return;
-      target.focus({preventScroll:true});target.scrollIntoView({block:"start"});setJump(null);
+      const event=focusedComment?Array.from(target.querySelectorAll<HTMLElement>("[data-comment-key]")).find(el=>el.dataset.commentKey===focusedComment):null;
+      if(focusedComment&&!event&&!detail)return;
+      (event??target).focus({preventScroll:true});(event??target).scrollIntoView({block:"start"});setJump(null);
     });
     return ()=>cancelAnimationFrame(frame);
-  },[jump,selected?.id]);
+  },[jump,selected?.id,detail,focusedComment]);
 
-  function choose(t:OverviewTask,comments=false){setStayOnDone(null);pick(t.id);if(comments)setJump(t.id);}
+  function choose(t:OverviewTask,comments=false){setStayOnDone(null);setFocusedComment(null);pick(t.id);if(comments)setJump(t.id);}
   function chooseView(v:typeof view){if(v===view)return;setTargetResolved(true);setView(v);setStayOnDone(null);setArchiveExpanded(false);pick(null);setJump(null);}
   function chooseProject(p:string){setTargetResolved(true);setProject(p);setStayOnDone(null);setArchiveExpanded(false);pick(null);expand(false);setJump(null);}
   function clearAfter(id:string,original:string){
@@ -118,8 +172,10 @@ export function CanonicalAkunyaBoard({config,initialTask,invitation,onInvitation
     if(intent==="comment"&&!detail.wireActions.includes("comment"))return;
     if(intent==="review"&&(role!=="it"||!detail.wireActions.includes("review")))return;
     if(intent==="requestChanges"&&(role!=="owner"||!detail.wireActions.includes("changes")))return;
+    // Only clear received comments actually visible before a confirmed reply.
+    const handled=text&&role?detail.events.filter(e=>isIncoming(e,role)).map(e=>inboxKey(selected.id,e.id)):[];
     const ok=await sync.mutate(intent,{id:selected.id,version:selected.version,...(text?{text}:{})});
-    if(ok)clearAfter(selected.id,text);
+    if(ok){clearAfter(selected.id,text);markRead(handled);}
   }
   async function changeStatus(s:CanonicalState){
     if(!selected||!writeable||!detail?.wireActions.includes(s))return;
@@ -143,12 +199,36 @@ export function CanonicalAkunyaBoard({config,initialTask,invitation,onInvitation
     if(target)reorder(t,target,direction===1);
   }
   const commentEntries=detail?.events.filter(e=>e.kind==="comment")??[];
+  function CommentBadge({task}:{task:OverviewTask}){
+    const count=unreadCount(task.id);
+    // History stays accessible even when everything is read; distinguish the
+    // subdued history count from an orange unread notification.
+    if(!task.commentCount)return null;
+    return <button type="button" className={"canonical-comment-badge "+(count?"unread":"history")} onClick={()=>choose(task,true)} aria-label={task.taskNo+": "+(count?count+" neue Kommentare":"Kommentarverlauf öffnen")}>{count?"● "+count+(count===1?" neuer Kommentar":" neue Kommentare"):"Kommentare ansehen"}</button>;
+  }
   return <main className="demo canonical-board">
     <Styles/>
     <style>{`
     .canonical-board .canonical-connect{margin:15px 0;padding:15px;border:1px solid #c7dcef;border-radius:12px;background:#fff}.canonical-board .canonical-visuals{display:grid;gap:12px}.canonical-board .canonical-visuals figure{margin:0}.canonical-board .canonical-visuals img{max-width:100%;height:auto;display:block;border-radius:8px}.canonical-board .canonical-text{white-space:pre-wrap;overflow-wrap:anywhere}.canonical-board .canonical-task-controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.canonical-board .canonical-primary{background:#08659f;color:#fff;border-color:#08659f}.canonical-board .canonical-done{min-height:44px;padding:0 16px;font-weight:700;border-radius:10px}.canonical-board .canonical-status{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.canonical-board .canonical-backup{margin:0 0 12px}
+    .canonical-board .blue-brief h3{font-size:19px;line-height:1.35;margin-bottom:10px}.canonical-board .blue-brief .canonical-text{font-size:17px;line-height:1.6;color:#18354f;margin:12px 0}.canonical-board .blue-brief .where{font-size:14px;line-height:1.45}
+    .canonical-board .portal-heading{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+    .canonical-board button.canonical-inbox-trigger{margin-left:auto;background:#fff;border:1px solid #b9d2e5;border-radius:10px;padding:10px 15px;font-weight:750;color:#18466a;min-height:44px}
+    .canonical-board button.canonical-inbox-trigger.unread,.canonical-board button.canonical-comment-badge.unread{background:#bd3f0a;color:#fff;border:1px solid #a62f06}
+    .canonical-board .canonical-inbox{margin:12px 0 18px;background:#fff;border:1px solid #cbddec;border-radius:13px;padding:16px;box-shadow:0 4px 18px #143d6612}
+    .canonical-board .canonical-inbox-top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}.canonical-board .canonical-inbox-top h2{font-size:19px;margin:0;color:#193b58}
+    .canonical-board .canonical-inbox-list{display:grid;gap:10px;max-height:440px;overflow:auto;padding:2px}.canonical-board .canonical-inbox-entry{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 16px;border:1px solid #dce7f0;border-left:4px solid #bd3f0a;border-radius:9px;padding:12px;background:#fffaf6;min-width:0}.canonical-board .canonical-inbox-entry p{margin:5px 0;white-space:pre-wrap;overflow-wrap:anywhere}.canonical-board .canonical-inbox-entry small{display:block;color:#566a7c;line-height:1.45}
+    .canonical-board .canonical-inbox-actions{display:flex;flex-direction:column;justify-content:center;gap:6px}.canonical-board .canonical-inbox-actions button,.canonical-board .canonical-comment-action{font-weight:700;min-height:36px;border-radius:7px;padding:6px 10px}.canonical-board .canonical-comment-action{margin-top:8px}.canonical-board .canonical-comment-badge{display:inline-flex;align-items:center;justify-content:center;border-radius:7px;font-size:12px;font-weight:750;padding:6px 10px;min-height:30px;line-height:1.3;text-align:center}.canonical-board .canonical-comment-badge.history{background:#eaf2f9;color:#3a5875;border-color:#d3e1ed}.canonical-board .task-comment-row{justify-content:flex-end}.canonical-board .comment-entry[data-unread=true]{border-left:4px solid #bd3f0a}.canonical-board .comment-entry[data-focused=true]{outline:2px solid #bd3f0a;outline-offset:3px;scroll-margin-top:16px}
+    .canonical-board .archive-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;padding:0;background:transparent;border:0}.canonical-board .archive-grid>p{grid-column:1/-1;padding:12px;margin:0;background:white;border-radius:8px}.canonical-board .archive-item{display:flex;flex-direction:column;min-width:0;gap:6px}.canonical-board .archive-item .archive-card{flex:1}.canonical-board .archive-grid .archive-card{display:flex;flex-direction:column;align-items:stretch;gap:8px;width:100%;min-width:0;text-align:left;padding:12px 13px;background:#fff;border:1px solid #d0deee;border-left:4px solid var(--theme-start,#38a4ed);border-radius:9px;box-shadow:0 2px 6px #193c6210;overflow-wrap:anywhere}.canonical-board .archive-grid .archive-card:hover,.canonical-board .archive-grid .archive-card[aria-current=true]{border-color:#458ac6;background:#f4f9ff}.canonical-board .archive-card .archive-top{display:flex;justify-content:space-between;align-items:center;gap:7px;flex-wrap:wrap;font-size:12px;color:#506983}.canonical-board .archive-card .archive-status{background:#e0f6e8;color:#126b3a;border-radius:20px;padding:3px 8px;font-weight:700;white-space:nowrap}.canonical-board .archive-card .archive-title{font-size:15px;line-height:1.35;font-weight:750;color:#142740;min-height:2.7em}.canonical-board .archive-card .archive-meta{display:grid;gap:4px;color:#455e79;font-size:12px;line-height:1.35;border-top:1px solid #e1e9f3;padding-top:8px}.canonical-board .archive-card .archive-meta b{color:#264361}
+    @media(max-width:1120px){.canonical-board .archive-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:680px){.canonical-board .archive-grid{grid-template-columns:1fr}.canonical-board .canonical-inbox-entry{grid-template-columns:1fr}.canonical-board .canonical-inbox-actions{flex-direction:row;flex-wrap:wrap}.canonical-board button.canonical-inbox-trigger{margin-left:0}}
     `}</style>
-    <header className="portal-heading"><span className="portal-mark" aria-hidden="true">▤</span><h1 className="portal-title">IT-Projektportal</h1><small aria-live="polite">{online?"Gemeinsamer Stand · synchronisiert":sync.mode==="connected"?"Gemeinsamer Stand · nicht verbunden":"Noch nicht verbunden"}</small></header>
+    <header className="portal-heading"><span className="portal-mark" aria-hidden="true">▤</span><h1 className="portal-title">IT-Projektportal</h1><small aria-live="polite">{online?"Gemeinsamer Stand · synchronisiert":sync.mode==="connected"?"Gemeinsamer Stand · nicht verbunden":"Noch nicht verbunden"}</small>{online&&<button type="button" className={"canonical-inbox-trigger "+(unread.length?"unread":"")} aria-expanded={inboxOpen} aria-controls="akunya-comment-inbox" onClick={()=>setInboxOpen(v=>!v)}>{unread.length?"● Neue Kommentare ("+unread.length+")":inboxIncomplete?"Kommentare werden geprüft …":"Kommentar-Posteingang (0)"}</button>}</header>
+    {online&&inboxOpen&&<section id="akunya-comment-inbox" className="canonical-inbox" aria-label="Kommentar-Posteingang">
+      <div className="canonical-inbox-top"><h2>Neue Kommentare · {unread.length}</h2><div>{unread[0]&&<button type="button" className="canonical-primary canonical-comment-action" onClick={()=>openInboxItem(unread[0])}>Nächsten Kommentar öffnen →</button>} <button type="button" onClick={()=>setInboxOpen(false)}>Schließen</button></div></div>
+      {readError&&<p role="status">Lesestatus kann in diesem Browser nicht dauerhaft gespeichert werden.</p>}
+      {inboxIncomplete&&<p role="status">{sync.commentFeedError?"Einige Kommentare konnten noch nicht geladen werden. Sie werden erneut geprüft.":"Kommentare werden abgeglichen …"}</p>}
+      {!unread.length&&!inboxIncomplete&&<p>Alle Kommentare gelesen. Neue Nachrichten erscheinen hier automatisch.</p>}
+      <div className="canonical-inbox-list">{unread.map(item=>{const task=tasks.find(t=>t.id===item.taskId);if(!task)return null;return <article key={item.key} className="canonical-inbox-entry"><div><small>{projectName(task)} · {task.taskNo}</small><strong>{task.title}</strong><small>{item.actorName||(item.actorRole==="it"?"IT":"Verwaltung")} · {pretty(item.createdAt)}</small><p>{item.body}</p></div><div className="canonical-inbox-actions"><button type="button" className="canonical-primary" onClick={()=>openInboxItem(item)}>Zur Aufgabe →</button><button type="button" onClick={()=>markRead([item.key])}>Als gelesen markieren</button></div></article>;})}</div>
+    </section>}
     {sync.notice&&<p className="device-alert" role="status">{sync.notice}</p>}
     {sync.connection&&<p className="team-notice" role="status">{sync.connection} Aktionen sind bis zur bestätigten Verbindung gesperrt.</p>}
     {!online&&<section className="canonical-connect" aria-label="Gemeinsamer Stand">
@@ -172,16 +252,17 @@ export function CanonicalAkunyaBoard({config,initialTask,invitation,onInvitation
           e.preventDefault();const rect=e.currentTarget.getBoundingClientRect();reorder(source,t,e.clientY>=rect.top+rect.height/2);finishDrag();
         }}><button className="stage-card" draggable={movable} aria-current={selected?.id===t.id} onClick={()=>choose(t)} onDragStart={e=>{if(!movable){e.preventDefault();return;}drag.current=t.id;e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",t.id);}} onDragEnd={finishDrag}><Icon id={t.taskNo}/><span className="tile-info"><small>{projectName(t)}</small><span className="tile-title">{t.title}</span><span className="tile-id">{t.taskNo}</span>{newTask(t)&&<span className="task-new">Neu</span>}{t.priority!=="normal"&&<span className="priority-badge" data-priority={t.priority}>{priorityName[t.priority]}</span>}</span></button>
         {role==="owner"&&<div className="card-move"><button type="button" aria-label={t.taskNo+" nach oben"} disabled={!movable||index<=0} onClick={()=>shift(t,-1)}>↑</button><button type="button" aria-label={t.taskNo+" nach unten"} disabled={!movable||index>=peers.length-1} onClick={()=>shift(t,1)}>↓</button></div>}
-        {t.commentCount>0&&<div className="task-comment-row"><Bubble taskId={t.taskNo} count={t.commentCount} onClick={()=>choose(t,true)}/></div>}</div>;
+        {t.commentCount>0&&<div className="task-comment-row"><CommentBadge task={t}/></div>}</div>;
       })}</section>)}</div>
       {fromRows.length>4&&<div className="pipeline-more"><span>{expanded?fromRows.length:4} von {fromRows.length} Aufgaben</span><button type="button" aria-controls="akunya-pipeline-karten" aria-expanded={expanded} onClick={()=>expand(!expanded)}>{expanded?"Weniger anzeigen":"Weiterlesen"}</button></div>}
-    </>:<><section className="archive-grid" aria-label={view==="done"?"Erledigte Aufgaben":"Aufgaben zur Kontrolle"}>{filter.length?archiveShown.map(t=><div className="archive-item" style={themeVars(theme(t))} key={t.id}><button className="archive-card" type="button" aria-current={selected?.id===t.id} onClick={()=>choose(t)}><span className="archive-top"><span>{projectName(t)} · {t.taskNo}</span><span className="archive-status">{stateNames[t.state]}</span></span><span className="archive-title">{t.title}</span><span className="archive-meta">{t.legacyArchive&&view==="done"?<><span><b>Übernommener lokaler Altstand:</b> Geprüft</span><span><b>Erledigt:</b> {t.legacyArchive.done?t.legacyArchive.actor+" · "+t.legacyArchive.done:"Nicht protokolliert"}</span><span><b>Geprüft:</b> {t.legacyArchive.checked?t.legacyArchive.actor+" · "+t.legacyArchive.checked:"Nicht protokolliert"}</span></>:<>{t.reviewAt?<span><b>Zur Kontrolle:</b> {t.reviewActor||"IT"} · {pretty(t.reviewAt)}</span>:<span>Zur Kontrolle: kein belegter Zeitpunkt</span>}{view==="done"&&<span><b>Geprüft:</b> {t.doneAt?((t.doneActor||"Verwaltung")+" · "+pretty(t.doneAt)):"kein belegter Zeitpunkt"}</span>}</>}</span></button><Bubble taskId={t.taskNo} count={t.commentCount} onClick={()=>choose(t,true)}/></div>):<p>Keine Aufgaben in dieser Ansicht.</p>}</section>{filter.length>archiveColumns*3&&<div className="pipeline-more"><button type="button" onClick={()=>setArchiveExpanded(v=>!v)}>{archiveExpanded?"Weniger anzeigen":"Mehr anzeigen"}</button></div>}</>}
+    </>:<><section className="archive-grid" aria-label={view==="done"?"Erledigte Aufgaben":"Aufgaben zur Kontrolle"}>{filter.length?archiveShown.map(t=><div className="archive-item" style={themeVars(theme(t))} key={t.id}><button className="archive-card" type="button" aria-current={selected?.id===t.id} onClick={()=>choose(t)}><span className="archive-top"><span>{projectName(t)} · {t.taskNo}</span><span className="archive-status">{stateNames[t.state]}</span></span><span className="archive-title">{t.title}</span><span className="archive-meta">{t.legacyArchive&&view==="done"?<><span><b>Übernommener lokaler Altstand:</b> Geprüft</span><span><b>Erledigt:</b> {t.legacyArchive.done?t.legacyArchive.actor+" · "+t.legacyArchive.done:"Nicht protokolliert"}</span><span><b>Geprüft:</b> {t.legacyArchive.checked?t.legacyArchive.actor+" · "+t.legacyArchive.checked:"Nicht protokolliert"}</span></>:<>{t.reviewAt?<span><b>Zur Kontrolle:</b> {t.reviewActor||"IT"} · {pretty(t.reviewAt)}</span>:<span>Zur Kontrolle: kein belegter Zeitpunkt</span>}{view==="done"&&<span><b>Geprüft:</b> {t.doneAt?((t.doneActor||"Verwaltung")+" · "+pretty(t.doneAt)):"kein belegter Zeitpunkt"}</span>}</>}</span></button><CommentBadge task={t}/></div>):<p>Keine Aufgaben in dieser Ansicht.</p>}</section>{filter.length>archiveColumns*3&&<div className="pipeline-more"><button type="button" onClick={()=>setArchiveExpanded(v=>!v)}>{archiveExpanded?"Weniger anzeigen":"Mehr anzeigen"}</button></div>}</>}
     {!selected?<p className="democard">{initialTask&&!targetResolved?"Die verlinkte Aufgabe ist hier nicht verfügbar.":"Keine Aufgabe in dieser Ansicht ausgewählt."}</p>:<article className="democard dossier">
     <header className="dossier-head themed-detail" style={themeVars(theme(selected))}><div><p className="dossier-id">{selected.taskNo} · {projectName(selected)}</p><h2>{selected.title}</h2></div><div className="canonical-status"><span className="statepill go">{stateNames[selected.state]}</span>{writeable&&role==="owner"&&selected.state==="review"&&detail?.wireActions.includes("done")&&<button type="button" className="canonical-primary canonical-done" onClick={()=>void changeStatus("done")}>✓ Erledigt & geprüft</button>}<label className="priority-inline">Priorität <select aria-label="Priorität" value={selected.priority} onChange={e=>choosePriority(e.target.value)} disabled={role!=="owner"||!writeable||!detail?.wireActions.includes("priority")}><option value="urgent">Dringend</option><option value="high">Hoch</option><option value="normal">Normal</option></select></label></div></header>
     <div className="dossier-grid"><section className="dossier-visual"><TaskVisual detail={detail}>{builtInVisual(selected)}</TaskVisual></section><div>
     <section className="workbox blue-brief" aria-label="Arbeitsauftrag für die IT"><h3>Arbeitsauftrag für die IT</h3><p className="where">{selected.area||projectName(selected)}</p><p className="canonical-text">{detail?.brief||"Arbeitsauftrag wird geladen …"}</p>{detail?.acceptance&&<p className="canonical-text"><strong>Test:</strong> {detail.acceptance}</p>}</section>
-    <section className="comment-stack" ref={commentSection} tabIndex={-1} data-task-id={selected.id} aria-label={"Kommentare zu "+selected.taskNo}><h3>Kommentare</h3>
-      {commentEntries.map(n=><div className={"feedback comment-entry "+(n.actorRole==="it"?"it-box":"owner-box")} key={n.id}><b>{n.actorName||(n.actorRole==="it"?"IT":n.actorRole==="owner"||n.actorRole==="admin"?"Verwaltung":"Team")}</b> <span>{pretty(n.createdAt)}</span><p>{n.body}</p></div>)}
+    <section className="comment-stack" ref={commentSection} tabIndex={-1} data-task-id={selected.id} aria-label={"Kommentare zu "+selected.taskNo}><h3>Kommentare {unreadCount(selected.id)>0&&<span className="task-new">{unreadCount(selected.id)} neu</span>}</h3>
+      {unreadCount(selected.id)>0&&<button type="button" className="canonical-comment-action" onClick={()=>markRead(unread.filter(n=>n.taskId===selected.id).map(n=>n.key))}>Alle Kommentare dieser Aufgabe als gelesen markieren</button>}
+      {commentEntries.map(n=>{const key=inboxKey(selected.id,n.id),isUnread=unreadKeys.has(key),item=unread.find(e=>e.key===key);return <div className={"feedback comment-entry "+(n.actorRole==="it"?"it-box":"owner-box")} key={n.id} tabIndex={-1} data-comment-key={key} data-unread={isUnread} data-focused={focusedComment===key}><b>{n.actorName||(n.actorRole==="it"?"IT":n.actorRole==="owner"||n.actorRole==="admin"?"Verwaltung":"Team")}</b> <span>{pretty(n.createdAt)}</span>{isUnread&&<span className="task-new">Ungelesen</span>}<p>{n.body}</p>{item&&<div><button type="button" className="canonical-comment-action" onClick={()=>markRead([key])}>Als gelesen markieren</button> <button type="button" className="canonical-primary canonical-comment-action" onClick={()=>markAndNext(item)}>Gelesen &amp; weiter →</button></div>}</div>;})}
       {detail&&commentEntries.length===0&&<p>Keine Kommentare vorhanden.</p>}
       {writeable&&detail?.wireActions.includes("comment")&&<form className="comment-composer" onSubmit={e=>{e.preventDefault();void send("comment");}}><textarea aria-label="Kommentar" rows={2} maxLength={4000} value={memo[selected.id]??""} onChange={e=>{const value=e.target.value;setMemo(old=>({...old,[selected.id]:value}));}} placeholder="Kommentar …"/><button type="submit" disabled={!(memo[selected.id]??"").trim()}>Senden</button></form>}
       {writeable&&<div className="canonical-task-controls">

@@ -2,6 +2,7 @@
 
 import {useEffect,useRef,useState} from "react";
 import {completeAkunyaEnrollment,makeAkunyaRpcRequest} from "./akunya-invitation";
+import type {InboxThread} from "./akunya-comment-inbox";
 import {parseCanonicalBoard,type CanonicalAction,type CanonicalTask} from "./akunya-canonical-contract";
 
 type Role="owner"|"it";
@@ -141,6 +142,11 @@ export function useCanonicalAkunya(config:AkunyaCanonicalConfig){
   const [connection,setConnection]=useState("");
   const [deviceDenied,setDeviceDenied]=useState(false);
   const [notice,setNotice]=useState("");
+  const [commentThreads,setCommentThreads]=useState<InboxThread[]>([]);
+  const [commentFeedScope,setCommentFeedScope]=useState<{device:string;role:Role}|null>(null);
+  const [commentFeedPending,setCommentFeedPending]=useState(true);
+  const [commentFeedError,setCommentFeedError]=useState(false);
+  const commentCache=useRef<{device:string;role:Role;threads:Map<string,InboxThread>}|null>(null);
   const generation=useRef(0),inFlight=useRef(false),pending=useRef<{fingerprint:string;id:string}|null>(null);
 
   async function rpc(action:string,code:string,args:RpcArgs={}):Promise<unknown>{
@@ -187,6 +193,43 @@ export function useCanonicalAkunya(config:AkunyaCanonicalConfig){
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[device,activeTask,config.url,config.key]);
 
+  // The global inbox uses only the same role-scoped detail RPC as an opened
+  // task. Cache by confirmed comment count; do not persist text or credentials.
+  // A failed inbox detail request never disconnects the existing board.
+  useEffect(()=>{
+    if(!device||!snapshot)return;
+    const token=device,role=snapshot.role,listed=snapshot.tasks.filter(t=>t.commentCount>0);
+    let cancelled=false;
+    const cache=commentCache.current?.device===token&&commentCache.current.role===role
+      ?commentCache.current.threads:new Map<string,InboxThread>();
+    commentCache.current={device:token,role,threads:cache};
+    setCommentFeedScope({device:token,role});
+    const allowed=new Set(listed.map(t=>t.id));
+    for(const id of cache.keys())if(!allowed.has(id))cache.delete(id);
+    const missing=listed.filter(t=>cache.get(t.id)?.count!==t.commentCount);
+    setCommentThreads(listed.flatMap(t=>cache.get(t.id)?.count===t.commentCount?[cache.get(t.id)!]:[]));
+    setCommentFeedPending(missing.length>0);setCommentFeedError(false);
+    async function fetchMissing(){
+      let failed=false;
+      for(let i=0;i<missing.length&&!cancelled;i+=4){
+        await Promise.all(missing.slice(i,i+4).map(async t=>{
+          try{
+            const d=parseAkunyaStagingDetail(await rpc("detail",token,{id:t.id}),t.id);
+            const events=d.events.filter(e=>e.kind==="comment");
+            if(events.length!==t.commentCount)throw Error("Kommentarstand wird erneut geprüft.");
+            if(!cancelled)cache.set(t.id,{taskId:t.id,count:t.commentCount,events});
+          }catch{failed=true;}
+        }));
+        if(!cancelled)setCommentThreads(listed.flatMap(t=>cache.get(t.id)?.count===t.commentCount?[cache.get(t.id)!]:[]));
+      }
+      if(!cancelled){setCommentFeedPending(false);setCommentFeedError(failed);}
+    }
+    void fetchMissing();
+    return ()=>{cancelled=true;};
+    // Every confirmed snapshot retries incomplete threads; unchanged tasks use cache.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[device,snapshot,config.url,config.key]);
+
   function start(){
     if(inFlight.current)return false;
     inFlight.current=true;generation.current++;setBusy(true);setNotice("");return true;
@@ -232,5 +275,6 @@ export function useCanonicalAkunya(config:AkunyaCanonicalConfig){
     }finally{end();}
   }
   function backup(){try{downloadExistingLocalStand();}catch{setNotice("Die vorhandenen Browser-Daten konnten nicht gesichert werden.");}}
-  return {mode:device===undefined?"checking":device===null?"unconnected":"connected",snapshot,activeTask,detail,busy,connection,notice,open,mutate,backup,enroll,deviceDenied};
+  const commentsInScope=!!device&&commentFeedScope?.device===device&&commentFeedScope.role===snapshot?.role;
+  return {commentThreads:commentsInScope?commentThreads:[],commentFeedPending:!commentsInScope||commentFeedPending,commentFeedError:commentsInScope&&commentFeedError,mode:device===undefined?"checking":device===null?"unconnected":"connected",snapshot,activeTask,detail,busy,connection,notice,open,mutate,backup,enroll,deviceDenied};
 }
